@@ -8,12 +8,11 @@ using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 /// <summary>
-/// Unity C# 客户端（UGUI 面板 + 网络层合一）。
-/// 对应 C++ 服务端的帧协议:
-/// [4 字节长度(小端, 含 6 字节头)] [2 字节 cmd(小端)] [UTF-8 body]
+/// Unity C# 客户端（网络层 + 两阶段 UGUI）。
+/// 协议: [4 字节长度(小端, 含 6 字节头)] [2 字节 cmd(小端)] [UTF-8 body]
 ///
-/// 用法: 新建空 GameObject, 挂上本脚本即可。运行时自动创建 Canvas / 安全区 / 控件,
-/// 不需要手动摆 UI 或做 prefab。只有账号注册 / 账号登录, 没有游客功能。
+/// 用法: 新建空 GameObject, 挂上本脚本即可。运行时自动创建 Canvas 与全部控件。
+/// 界面分两步：启动只显示登录页（注册 / 账号登录）；收到 OK 响应后切到聊天页。
 /// 网络收包在后台线程, 通过主线程队列派发, 避免 Unity API 跨线程报错。
 /// </summary>
 [DisallowMultipleComponent]
@@ -61,7 +60,7 @@ public class GameClient : MonoBehaviour
     private readonly Queue<Action> mainThreadQueue = new Queue<Action>();
     private readonly object queueLock = new object();
 
-    // 对外事件（外部脚本可订阅，UI 自身在 Dispatch 里直接刷新）
+    // 对外事件（外部脚本可订阅；UI 自身在 Dispatch 里直接刷新）
     public event Action<string> OnLoginResult;
     public event Action<string> OnRegisterResult;
     public event Action<string> OnAccountLoginResult;
@@ -75,10 +74,16 @@ public class GameClient : MonoBehaviour
     private string status = "未连接";
     private float lastPingTime;
     private float lastPongTime = -1f;
+    private bool loggedIn;
 
     // ---- UGUI 控件 ----
     private Font font;
     private RectTransform safeRoot;
+    private GameObject loginPanel;
+    private GameObject chatPanel;
+    private Text loginStatusText;
+    private Text loginErrorText;
+    private Text chatUserText;
     private InputField userInput;
     private InputField passInput;
     private InputField chatInput;
@@ -112,6 +117,7 @@ public class GameClient : MonoBehaviour
             tcp.Connect(host, port);
             stream = tcp.GetStream();
             running = true;
+            loggedIn = false;
             lastPingTime = Time.realtimeSinceStartup;
             lastPongTime = -1f;
             recvThread = new Thread(RecvLoop) { IsBackground = true };
@@ -126,6 +132,10 @@ public class GameClient : MonoBehaviour
         catch (Exception e)
         {
             SetStatus("连接失败: " + e.Message);
+            Enqueue(() =>
+            {
+                if (loginErrorText != null) loginErrorText.text = "连接失败: " + e.Message;
+            });
         }
     }
 
@@ -239,17 +249,21 @@ public class GameClient : MonoBehaviour
     {
         switch (cmd)
         {
-            case Cmd.S2C_LOGIN_RESP:
-                Append("[系统] 登录: " + body);
-                OnLoginResult?.Invoke(body);
-                break;
             case Cmd.S2C_REGISTER_RESP:
                 Append("[注册] " + body);
+                if (IsOk(body)) ShowChat(body);
+                else if (loginErrorText != null) loginErrorText.text = "注册失败: " + body;
                 OnRegisterResult?.Invoke(body);
                 break;
             case Cmd.S2C_ACCOUNT_LOGIN_RESP:
                 Append("[账号登录] " + body);
+                if (IsOk(body)) ShowChat(body);
+                else if (loginErrorText != null) loginErrorText.text = "登录失败: " + body;
                 OnAccountLoginResult?.Invoke(body);
+                break;
+            case Cmd.S2C_LOGIN_RESP:
+                Append("[系统] 登录: " + body);
+                OnLoginResult?.Invoke(body);
                 break;
             case Cmd.S2C_CHAT:
             {
@@ -295,6 +309,32 @@ public class GameClient : MonoBehaviour
         }
     }
 
+    private static bool IsOk(string body)
+    {
+        // 服务端成功响应为 "OK|uid" 或 "OK|uid|username"，失败为 "ERR|..."
+        return !string.IsNullOrEmpty(body) &&
+               body.StartsWith("OK|", StringComparison.Ordinal);
+    }
+
+    /// <summary>登录/注册成功后：隐藏登录页，显示聊天页。</summary>
+    private void ShowChat(string body)
+    {
+        if (loggedIn) return;
+        loggedIn = true;
+
+        string[] parts = body.Split('|');
+        string uid = parts.Length > 1 ? parts[1] : "?";
+        string name = parts.Length > 2
+            ? parts[2]
+            : (userInput != null ? userInput.text : "玩家");
+        if (chatUserText != null)
+            chatUserText.text = "玩家: " + name + "   uid=" + uid;
+        if (loginErrorText != null) loginErrorText.text = "";
+        if (loginPanel != null) loginPanel.SetActive(false);
+        if (chatPanel != null) chatPanel.SetActive(true);
+        Append("[系统] 登录成功: " + name);
+    }
+
     void Update()
     {
         // 主线程队列：把后台线程收到的包派发到主线程
@@ -318,6 +358,8 @@ public class GameClient : MonoBehaviour
 
         if (statusText != null)
             statusText.text = "状态: " + status;
+        if (loginStatusText != null)
+            loginStatusText.text = "连接状态: " + status;
         if (heartbeatText != null)
             heartbeatText.text = "心跳: " + (lastPongTime < 0f
                 ? "等待中"
@@ -361,8 +403,7 @@ public class GameClient : MonoBehaviour
         CanvasScaler scaler = canvasGo.AddComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
         scaler.referenceResolution = referenceResolution;
-        // 0 = 完全按宽度匹配：无论分辨率/宽高比怎么变，画布逻辑宽度恒等于 referenceResolution.x，
-        // 控件宽度保持不变；高度随屏幕比例变化，由下面的自适应面板吸收。
+        // 0 = 完全按宽度匹配：分辨率/宽高比怎么变，画布逻辑宽度恒等于参考宽，控件宽度不变。
         scaler.matchWidthOrHeight = 0f;
         canvasGo.AddComponent<GraphicRaycaster>();
         EnsureEventSystem();
@@ -374,18 +415,37 @@ public class GameClient : MonoBehaviour
         safeBg.color = new Color(0f, 0f, 0f, 0.35f);
         safeBg.raycastTarget = false;
 
-        // 面板宽度固定 680（等宽），高度随安全区拉伸：x 方向锚点相同 => 宽度由 sizeDelta.x 决定；
-        // y 方向 0..1 拉伸 => 高度 = 安全区高度 + sizeDelta.y（这里上下各留 40）。
-        RectTransform panel = CreateRect("Panel", safeRoot);
-        panel.anchorMin = new Vector2(0.5f, 0f);
-        panel.anchorMax = new Vector2(0.5f, 1f);
-        panel.pivot = new Vector2(0.5f, 0.5f);
-        panel.anchoredPosition = Vector2.zero;
-        panel.sizeDelta = new Vector2(680f, -80f);
-        Image panelBg = panel.gameObject.AddComponent<Image>();
-        panelBg.color = new Color(0.08f, 0.09f, 0.12f, 0.96f);
+        loginPanel = CreatePanel("LoginPanel", safeRoot);
+        BuildLoginUI(loginPanel.transform);
 
-        VerticalLayoutGroup v = panel.gameObject.AddComponent<VerticalLayoutGroup>();
+        chatPanel = CreatePanel("ChatPanel", safeRoot);
+        BuildChatUI(chatPanel.transform);
+        chatPanel.SetActive(false);   // 启动只显示登录页
+    }
+
+    private static GameObject CreatePanel(string name, Transform parent)
+    {
+        RectTransform rt = CreateRect(name, parent);
+        Stretch(rt);
+        Image bg = rt.gameObject.AddComponent<Image>();
+        bg.color = new Color(0.04f, 0.05f, 0.07f, 0.98f);
+        return rt.gameObject;
+    }
+
+    /// <summary>面板里居中的卡片：宽度固定 680，高度按安全区拉伸。</summary>
+    private static RectTransform CreateCard(Transform parent)
+    {
+        RectTransform card = CreateRect("Card", parent);
+        card.anchorMin = new Vector2(0.5f, 0f);
+        card.anchorMax = new Vector2(0.5f, 1f);
+        card.pivot = new Vector2(0.5f, 0.5f);
+        card.anchoredPosition = Vector2.zero;
+        card.sizeDelta = new Vector2(680f, -80f);
+
+        Image bg = card.gameObject.AddComponent<Image>();
+        bg.color = new Color(0.08f, 0.09f, 0.12f, 0.96f);
+
+        VerticalLayoutGroup v = card.gameObject.AddComponent<VerticalLayoutGroup>();
         v.padding = new RectOffset(24, 24, 20, 20);
         v.spacing = 12f;
         v.childAlignment = TextAnchor.UpperCenter;
@@ -393,26 +453,45 @@ public class GameClient : MonoBehaviour
         v.childControlHeight = true;
         v.childForceExpandWidth = true;
         v.childForceExpandHeight = false;
+        return card;
+    }
 
-        statusText = AddText(panel, "状态: 未连接", 24, 34f);
-        heartbeatText = AddText(panel, "心跳: 等待中", 22, 30f);
+    private void BuildLoginUI(Transform parent)
+    {
+        RectTransform card = CreateCard(parent);
 
-        AddText(panel, "--- 账号 ---", 26, 34f);
-        AddInputRow(panel, "用户名", false, out userInput);
-        AddInputRow(panel, "密码", true, out passInput);
+        AddText(card, "LLGame 登录", 34, 60f);
+        loginStatusText = AddText(card, "连接状态: 未连接", 22, 34f);
+        loginErrorText = AddText(card, "", 20, 0f);
+        loginErrorText.color = new Color(1f, 0.5f, 0.5f);
 
-        RectTransform loginRow = AddRow(panel, 60f);
-        AddButton(loginRow, "注册", OnRegisterClick);
-        AddButton(loginRow, "账号登录", OnLoginClick);
+        AddText(card, "--- 账号 ---", 26, 34f);
+        AddInputRow(card, "用户名", false, out userInput);
+        AddInputRow(card, "密码", true, out passInput);
 
-        AddText(panel, "--- 消息 ---", 26, 34f);
-        chatScroll = AddChatScroll(panel, 440f);
+        RectTransform row = AddRow(card, 60f);
+        AddButton(row, "注册", OnRegisterClick);
+        AddButton(row, "账号登录", OnLoginClick);
 
-        RectTransform inputRow = AddRow(panel, 64f);
+        AddText(card, "没有账号？填好用户名和密码后点「注册」", 18, 40f);
+    }
+
+    private void BuildChatUI(Transform parent)
+    {
+        RectTransform card = CreateCard(parent);
+
+        statusText = AddText(card, "状态: 未连接", 24, 34f);
+        chatUserText = AddText(card, "玩家: ", 22, 30f);
+        heartbeatText = AddText(card, "心跳: 等待中", 22, 30f);
+
+        AddText(card, "--- 消息 ---", 26, 34f);
+        chatScroll = AddChatScroll(card, 440f);
+
+        RectTransform inputRow = AddRow(card, 64f);
         chatInput = AddInput(inputRow, "输入消息", false);
         AddButton(inputRow, "发送", OnSendClick, 140f);
 
-        RectTransform actionRow = AddRow(panel, 60f);
+        RectTransform actionRow = AddRow(card, 60f);
         AddButton(actionRow, "发送移动坐标 (10,20)", OnMoveClick);
         AddButton(actionRow, "Ping", OnPingClick, 160f);
     }
