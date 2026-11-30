@@ -1,0 +1,266 @@
+using System;
+using System.Collections.Generic;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+using UnityEngine;
+
+/// <summary>
+/// Unity C# 客户端, 对应 C++ 服务端的帧协议:
+/// [4 字节长度(小端, 含 6 字节头)] [2 字节 cmd(小端)] [UTF-8 body]
+///
+/// 用法: 新建空 GameObject, 挂上本脚本, 填 host/port, 运行后按 GUI 按钮。
+/// 网络收包在后台线程, 通过主线程队列派发, 避免 Unity API 跨线程报错。
+/// </summary>
+public class GameClient : MonoBehaviour
+{
+    [Header("服务器地址")]
+    public string host = "127.0.0.1";
+    public int port = 9000;
+    public string playerName = "UnityPlayer";
+
+    // 与服务端 packet.h 保持一致
+    public static class Cmd
+    {
+        public const ushort C2S_LOGIN = 101;
+        public const ushort S2C_LOGIN_RESP = 201;
+        public const ushort C2S_CHAT = 102;
+        public const ushort S2C_CHAT = 301;
+        public const ushort C2S_MOVE = 103;
+        public const ushort S2C_MOVE = 302;
+        public const ushort S2C_PLAYER_LIST = 303;
+        public const ushort S2C_NOTIFY = 304;
+        public const ushort C2S_PING = 104;
+        public const ushort S2C_PONG = 202;
+    }
+
+    private TcpClient tcp;
+    private NetworkStream stream;
+    private Thread recvThread;
+    private volatile bool running;
+    private readonly byte[] readBuf = new byte[8192];
+    private readonly List<byte> packetBuffer = new List<byte>(8192);
+    private readonly object bufferLock = new object();
+    private readonly Queue<Action> mainThreadQueue = new Queue<Action>();
+    private readonly object queueLock = new object();
+
+    public event Action<string> OnLoginResult;
+    public event Action<string, string> OnChat;
+    public event Action<uint, float, float> OnMove;
+    public event Action<string> OnPlayerList;
+    public event Action<string> OnNotice;
+    public event Action<bool> OnConnectionChanged;
+
+    private string chatInput = "";
+    private string status = "未连接";
+
+    void Start()
+    {
+        Connect();
+    }
+
+    public void Connect()
+    {
+        if (running) return;
+        try
+        {
+            tcp = new TcpClient();
+            tcp.Connect(host, port);
+            stream = tcp.GetStream();
+            running = true;
+            recvThread = new Thread(RecvLoop) { IsBackground = true };
+            recvThread.Start();
+            SetStatus("已连接 " + host + ":" + port);
+            Enqueue(() => OnConnectionChanged?.Invoke(true));
+            Send(Cmd.C2S_LOGIN, playerName);
+        }
+        catch (Exception e)
+        {
+            SetStatus("连接失败: " + e.Message);
+        }
+    }
+
+    public void Send(ushort cmd, string body)
+    {
+        if (!running || stream == null) return;
+        try
+        {
+            byte[] payload = string.IsNullOrEmpty(body)
+                ? new byte[0]
+                : Encoding.UTF8.GetBytes(body);
+            int len = 6 + payload.Length;
+            byte[] frame = new byte[len];
+            WriteU32LE(frame, 0, (uint)len);
+            WriteU16LE(frame, 4, cmd);
+            Buffer.BlockCopy(payload, 0, frame, 6, payload.Length);
+            stream.Write(frame, 0, frame.Length);
+        }
+        catch (Exception e)
+        {
+            SetStatus("发送失败: " + e.Message);
+        }
+    }
+
+    private void RecvLoop()
+    {
+        try
+        {
+            while (running)
+            {
+                int n = stream.Read(readBuf, 0, readBuf.Length);
+                if (n <= 0) break;
+
+                lock (bufferLock)
+                {
+                    for (int i = 0; i < n; i++) packetBuffer.Add(readBuf[i]);
+                }
+                ParsePackets();
+            }
+        }
+        catch (Exception e)
+        {
+            SetStatus("连接断开: " + e.Message);
+        }
+        finally
+        {
+            running = false;
+            Enqueue(() => OnConnectionChanged?.Invoke(false));
+        }
+    }
+
+    private void ParsePackets()
+    {
+        while (true)
+        {
+            byte[] frame;
+            lock (bufferLock)
+            {
+                if (packetBuffer.Count < 6) return;
+                uint len = ReadU32LE(packetBuffer, 0);
+                if (len < 6 || len > 1024 * 1024)
+                {
+                    packetBuffer.Clear();
+                    SetStatus("非法包长, 已清空缓冲");
+                    return;
+                }
+                if (packetBuffer.Count < len) return;
+
+                frame = new byte[len];
+                for (int i = 0; i < len; i++) frame[i] = packetBuffer[i];
+                packetBuffer.RemoveRange(0, (int)len);
+            }
+
+            ushort cmd = ReadU16LE(frame, 4);
+            string body = frame.Length > 6
+                ? Encoding.UTF8.GetString(frame, 6, frame.Length - 6)
+                : "";
+            Enqueue(() => Dispatch(cmd, body));
+        }
+    }
+
+    private void Dispatch(ushort cmd, string body)
+    {
+        switch (cmd)
+        {
+            case Cmd.S2C_LOGIN_RESP: OnLoginResult?.Invoke(body); break;
+            case Cmd.S2C_CHAT:
+            {
+                int sep = body.IndexOf('|');
+                if (sep > 0)
+                    OnChat?.Invoke(body.Substring(0, sep), body.Substring(sep + 1));
+                break;
+            }
+            case Cmd.S2C_MOVE:
+            {
+                string[] parts = body.Split('|');
+                if (parts.Length == 2)
+                {
+                    string[] xy = parts[1].Split(',');
+                    if (xy.Length == 2 &&
+                        uint.TryParse(parts[0], out uint id) &&
+                        float.TryParse(xy[0], out float x) &&
+                        float.TryParse(xy[1], out float y))
+                        OnMove?.Invoke(id, x, y);
+                }
+                break;
+            }
+            case Cmd.S2C_PLAYER_LIST: OnPlayerList?.Invoke(body); break;
+            case Cmd.S2C_NOTIFY: OnNotice?.Invoke(body); break;
+        }
+    }
+
+    void Update()
+    {
+        lock (queueLock)
+        {
+            while (mainThreadQueue.Count > 0)
+                mainThreadQueue.Dequeue()();
+        }
+    }
+
+    private void Enqueue(Action a)
+    {
+        lock (queueLock) mainThreadQueue.Enqueue(a);
+    }
+
+    private void SetStatus(string s)
+    {
+        string v = s;
+        Enqueue(() => status = v);
+    }
+
+    void OnDestroy()
+    {
+        running = false;
+        try { stream?.Close(); tcp?.Close(); } catch { }
+    }
+
+    void OnGUI()
+    {
+        GUILayout.BeginArea(new Rect(10, 10, 420, 260), GUI.skin.box);
+        GUILayout.Label("状态: " + status);
+        GUILayout.Label("玩家: " + playerName);
+        GUILayout.BeginHorizontal();
+        chatInput = GUILayout.TextField(chatInput);
+        if (GUILayout.Button("发送", GUILayout.Width(60)))
+        {
+            if (!string.IsNullOrEmpty(chatInput))
+                Send(Cmd.C2S_CHAT, chatInput);
+            chatInput = "";
+        }
+        GUILayout.EndHorizontal();
+        if (GUILayout.Button("发送移动坐标 (10,20)"))
+            Send(Cmd.C2S_MOVE, "10,20");
+        if (GUILayout.Button("Ping"))
+            Send(Cmd.C2S_PING);
+        GUILayout.EndArea();
+    }
+
+    private static void WriteU32LE(byte[] b, int off, uint v)
+    {
+        b[off] = (byte)(v & 0xFF);
+        b[off + 1] = (byte)((v >> 8) & 0xFF);
+        b[off + 2] = (byte)((v >> 16) & 0xFF);
+        b[off + 3] = (byte)((v >> 24) & 0xFF);
+    }
+
+    private static void WriteU16LE(byte[] b, int off, ushort v)
+    {
+        b[off] = (byte)(v & 0xFF);
+        b[off + 1] = (byte)((v >> 8) & 0xFF);
+    }
+
+    private static uint ReadU32LE(List<byte> b, int off)
+    {
+        // 先转 uint 再位移, 避免 byte 经 int 符号扩展导致高字节被污染
+        return (uint)b[off]
+             | ((uint)b[off + 1] << 8)
+             | ((uint)b[off + 2] << 16)
+             | ((uint)b[off + 3] << 24);
+    }
+
+    private static ushort ReadU16LE(byte[] b, int off)
+    {
+        return (ushort)(b[off] | (b[off + 1] << 8));
+    }
+}

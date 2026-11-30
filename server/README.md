@@ -1,0 +1,184 @@
+# 游戏服务器最小示例 (C++ 自研 + Unity C# 客户端)
+
+可直接跑通的 TCP 游戏服务器骨架：**select 网络层 + 粘包拆包 + 消息分发 + 逻辑层 + 内存存储**。
+单进程起步，结构已按「网关 / 逻辑」分层，后续拆进程无需重写业务逻辑。
+
+## 目录结构
+
+```
+server/
+├── CMakeLists.txt
+├── include/
+│   ├── common.h        # 跨平台 socket 封装 (Windows Winsock / Linux POSIX)
+│   ├── packet.h        # 帧协议编解码 + 粘包拆包
+│   ├── session.h       # 连接会话
+│   ├── dispatcher.h    # cmd -> handler 分发
+│   ├── tcp_server.h    # 网络层
+│   ├── storage.h       # 存储接口 + 内存实现
+│   └── game_logic.h    # 游戏逻辑
+├── src/
+│   ├── main.cpp
+│   ├── tcp_server.cpp
+│   └── game_logic.cpp
+└── tests/
+    ├── client.py       # Python 冒烟测试客户端
+    └── GameClient.cs   # Unity C# 客户端 (挂到 GameObject 上)
+```
+
+## 帧协议
+
+```
+[4 字节长度(小端, 含头)] [2 字节 cmd(小端)] [UTF-8 body]
+```
+
+| cmd | 名称 | 方向 | body |
+|---|---|---|---|
+| 101 | C2S_LOGIN | 客户端→服务端 | 玩家名 |
+| 201 | S2C_LOGIN_RESP | 服务端→客户端 | `OK\|id` 或 `ERR\|原因` |
+| 102 | C2S_CHAT | → | 聊天文本 |
+| 301 | S2C_CHAT | →所有 | `名字\|文本` |
+| 103 | C2S_MOVE | → | `x,y` |
+| 302 | S2C_MOVE | →广播 | `id\|x,y` |
+| 303 | S2C_PLAYER_LIST | →广播 | `id:名字;id:名字` |
+| 304 | S2C_NOTIFY | →广播 | 系统提示 |
+| 104 / 202 | PING / PONG | 双向 | 空 |
+
+> 字符串 body 只为演示清晰。**生产环境请换成 protobuf / FlatBuffers**，并加账号鉴权、限流、心跳超时。
+
+## 一、本地编译运行
+
+### Windows（MSVC 或 MinGW）
+
+```bash
+# MinGW-w64
+mkdir build && cd build
+cmake -G "MinGW Makefiles" ..
+mingw32-make
+./game_server.exe 9000
+```
+
+```powershell
+# Visual Studio Developer Prompt
+mkdir build; cd build
+cmake ..
+cmake --build . --config Release
+.\Release\game_server.exe 9000
+```
+
+### Linux / 云服务器
+
+```bash
+sudo apt update && sudo apt install -y g++ cmake make git
+mkdir -p build && cd build
+cmake .. && make -j2
+./game_server 9000
+```
+
+### 冒烟测试
+
+另开终端：
+
+```bash
+python tests/client.py 127.0.0.1 9000 Alice
+# 再开一个: python tests/client.py 127.0.0.1 9000 Bob
+```
+
+看到 `login`、`chat`、`move`、`PONG` 收发正常，说明粘包拆包和广播都通了。
+
+### Unity 接入
+
+1. 把 `tests/GameClient.cs` 拖进 Unity 工程的 `Assets/Scripts/`。
+2. 新建空 GameObject，挂上 `GameClient` 组件，填 `host`（本机 `127.0.0.1`，云服务器填公网 IP）和 `port`。
+3. 运行场景，用 OnGUI 按钮测试发包；订阅 `OnChat`、`OnMove` 等事件驱动游戏对象。
+4. 真机连云服务器时，记得在云厂商控制台的安全组放行对应端口。
+
+## 二、上传到 GitHub
+
+已推送到 `https://github.com/linkamisama/LLGame` 的 `server/` 目录。
+
+后续更新：
+
+```bash
+git add . && git commit -m "update xxx" && git push
+```
+
+国内网络推送慢/失败时，可用 Gitee 做镜像；也可直接用已连接的 GitHub 工具推送。
+
+## 三、部署到云服务器
+
+### 买什么套餐（2026-11 活动价参考）
+
+| 场景 | 推荐 | 参考价 | 说明 |
+|---|---|---|---|
+| 本地联调/入门 | 腾讯云轻量 2核2G 4M / 阿里云轻量 2核2G | 99 元/年（续费同价）、68 元/年（新客） | 够跑示例 + 几十人在线 |
+| **推荐长期用** | 腾讯云轻量 2核4G 5M / 6M | 188~199 元/年，续费同价/免费升 4核4G | 编译 + 服务 + Redis 都不卡 |
+| 正规弹性业务 | 阿里云 ECS 99 计划 | 99 元/年，续费同价锁到 2030 | 不限流量、可弹性升级 |
+
+低价多为「新人首单」，续费可能恢复原价，优先选标注**续费同价**的套餐；轻量超流量按量计费（腾讯约 0.8 元/GB）。
+玩家在国内选内地节点（北京/上海/广州）；免备案需求才选香港/新加坡。
+
+### 部署步骤
+
+```bash
+# 1. SSH 登录
+ssh root@<公网IP>
+
+# 2. 装工具链
+sudo apt update && sudo apt install -y g++ cmake make git
+
+# 3. 拉代码
+git clone https://github.com/linkamisama/LLGame.git
+cd LLGame/server
+
+# 4. 编译
+mkdir -p build && cd build && cmake .. && make -j2
+
+# 5. 云控制台安全组放行 TCP 9000（系统内如开了 ufw: sudo ufw allow 9000/tcp）
+
+# 6. 前台试跑
+./game_server 9000
+```
+
+确认 Unity 客户端用公网 IP 能连上后，用 systemd 守护（避免断开 SSH 就退出）：
+
+```bash
+sudo tee /etc/systemd/system/gameserver.service > /dev/null <<'EOF'
+[Unit]
+Description=Game Server
+After=network.target
+
+[Service]
+WorkingDirectory=/root/LLGame/server/build
+ExecStart=/root/LLGame/server/build/game_server 9000
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+sudo systemctl daemon-reload
+sudo systemctl enable --now gameserver
+sudo systemctl status gameserver
+journalctl -u gameserver -f
+```
+
+### 快速上传代码到服务器
+
+1. **GitHub 中转（推荐）**：本地 `git push` → 服务器 `git pull` → `cmake --build`。
+2. **scp 直接传**：
+   ```bash
+   scp -r ./src ./include CMakeLists.txt root@<公网IP>:/root/LLGame/server/
+   ```
+3. **rsync 增量同步**：
+   ```bash
+   rsync -avz --exclude build/ ./ root@<公网IP>:/root/LLGame/server/
+   ```
+
+## 四、下一步演进
+
+1. body 换 protobuf，加版本协商与字段兼容。
+2. 网关与逻辑拆进程，中间用无锁队列 / ZeroMQ。
+3. 接入 Redis（在线状态、排行榜、匹配），MySQL 落盘。
+4. 战斗用 UDP + KCP / 帧同步，非战斗逻辑继续走 TCP。
+5. 加心跳超时、限流、日志与监控（Prometheus + Grafana）。
