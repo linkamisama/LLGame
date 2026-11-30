@@ -53,6 +53,9 @@ public class GameClient : MonoBehaviour
 
     private string chatInput = "";
     private string status = "未连接";
+    private readonly List<string> chatLog = new List<string>();
+    private const int MaxChatLog = 8;
+    private Vector2 chatScroll;
 
     void Start()
     {
@@ -158,16 +161,33 @@ public class GameClient : MonoBehaviour
         }
     }
 
+    private void AppendLog(string line)
+    {
+        lock (chatLog)
+        {
+            chatLog.Add(line);
+            while (chatLog.Count > MaxChatLog) chatLog.RemoveAt(0);
+        }
+    }
+
     private void Dispatch(ushort cmd, string body)
     {
         switch (cmd)
         {
-            case Cmd.S2C_LOGIN_RESP: OnLoginResult?.Invoke(body); break;
+            case Cmd.S2C_LOGIN_RESP:
+                AppendLog("[系统] 登录: " + body);
+                OnLoginResult?.Invoke(body);
+                break;
             case Cmd.S2C_CHAT:
             {
                 int sep = body.IndexOf('|');
                 if (sep > 0)
-                    OnChat?.Invoke(body.Substring(0, sep), body.Substring(sep + 1));
+                {
+                    string who = body.Substring(0, sep);
+                    string text = body.Substring(sep + 1);
+                    AppendLog(who + ": " + text);
+                    OnChat?.Invoke(who, text);
+                }
                 break;
             }
             case Cmd.S2C_MOVE:
@@ -184,8 +204,14 @@ public class GameClient : MonoBehaviour
                 }
                 break;
             }
-            case Cmd.S2C_PLAYER_LIST: OnPlayerList?.Invoke(body); break;
-            case Cmd.S2C_NOTIFY: OnNotice?.Invoke(body); break;
+            case Cmd.S2C_PLAYER_LIST:
+                AppendLog("[在线] " + body);
+                OnPlayerList?.Invoke(body);
+                break;
+            case Cmd.S2C_NOTIFY:
+                AppendLog("[系统] " + body);
+                OnNotice?.Invoke(body);
+                break;
         }
     }
 
@@ -217,9 +243,18 @@ public class GameClient : MonoBehaviour
 
     void OnGUI()
     {
-        GUILayout.BeginArea(new Rect(10, 10, 420, 260), GUI.skin.box);
+        GUILayout.BeginArea(new Rect(10, 10, 420, 440), GUI.skin.box);
         GUILayout.Label("状态: " + status);
         GUILayout.Label("玩家: " + playerName);
+
+        GUILayout.Label("--- 消息 ---");
+        chatScroll = GUILayout.BeginScrollView(chatScroll, GUILayout.Height(220));
+        lock (chatLog)
+        {
+            foreach (string line in chatLog) GUILayout.Label(line);
+        }
+        GUILayout.EndScrollView();
+
         GUILayout.BeginHorizontal();
         chatInput = GUILayout.TextField(chatInput);
         if (GUILayout.Button("发送", GUILayout.Width(60)))

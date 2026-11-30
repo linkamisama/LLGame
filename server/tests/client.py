@@ -29,6 +29,9 @@ def encode(cmd: int, body: str) -> bytes:
 class Client:
     def __init__(self, host: str, port: int, name: str):
         self.sock = socket.create_connection((host, port), timeout=5)
+        # 连接阶段用超时防止卡住; 连接成功后必须恢复阻塞模式,
+        # 否则 recv 空闲 5 秒就抛 timeout, 接收线程会静默退出, 再也收不到广播。
+        self.sock.settimeout(None)
         self.name = name
         self.buf = b""
         self.running = True
@@ -42,6 +45,7 @@ class Client:
             while self.running:
                 data = self.sock.recv(8192)
                 if not data:
+                    print("[info] 服务器断开连接")
                     break
                 self.buf += data
                 while True:
@@ -57,8 +61,13 @@ class Client:
                     body = self.buf[6:length].decode("utf-8", "replace")
                     self.buf = self.buf[length:]
                     print(f"[recv] {CMD_NAME.get(cmd, cmd)} | {body}")
-        except OSError:
-            pass
+        except socket.timeout:
+            # 万一仍带超时(旧代码), 继续等而不是退出
+            if self.running:
+                self.recv_loop()
+        except OSError as e:
+            if self.running:
+                print(f"[info] 接收结束: {e}")
 
     def run(self):
         threading.Thread(target=self.recv_loop, daemon=True).start()
