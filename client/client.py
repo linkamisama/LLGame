@@ -17,6 +17,8 @@ CMD = {
     "C2S_MOVE": 103, "S2C_MOVE": 302,
     "S2C_PLAYER_LIST": 303, "S2C_NOTIFY": 304,
     "C2S_PING": 104, "S2C_PONG": 202,
+    "C2S_REGISTER": 105, "S2C_REGISTER_RESP": 203,
+    "C2S_ACCOUNT_LOGIN": 106, "S2C_ACCOUNT_LOGIN_RESP": 204,
 }
 CMD_NAME = {v: k for k, v in CMD.items()}
 
@@ -37,8 +39,18 @@ class Client:
         self.running = True
 
     def send(self, cmd: int, body: str = ""):
+        # 密码不打印到控制台
+        shown = body
+        if cmd in (CMD["C2S_REGISTER"], CMD["C2S_ACCOUNT_LOGIN"]):
+            shown = body.split("|", 1)[0] + " | ******"
         self.sock.sendall(encode(cmd, body))
-        print(f"[send] {CMD_NAME.get(cmd, cmd)} | {body}")
+        print(f"[send] {CMD_NAME.get(cmd, cmd)} | {shown}")
+
+    def register(self, username: str, password: str):
+        self.send(CMD["C2S_REGISTER"], username + "|" + password)
+
+    def account_login(self, username: str, password: str):
+        self.send(CMD["C2S_ACCOUNT_LOGIN"], username + "|" + password)
 
     def recv_loop(self):
         try:
@@ -69,10 +81,15 @@ class Client:
             if self.running:
                 print(f"[info] 接收结束: {e}")
 
-    def run(self):
+    def run(self, action: str = "guest", password: str = ""):
         threading.Thread(target=self.recv_loop, daemon=True).start()
-        self.send(CMD["C2S_LOGIN"], self.name)
-        time.sleep(0.3)
+        if action == "register":
+            self.register(self.name, password)
+        elif action == "login":
+            self.account_login(self.name, password)
+        else:
+            self.send(CMD["C2S_LOGIN"], self.name)
+        time.sleep(0.5)
         self.send(CMD["C2S_CHAT"], "hello from " + self.name)
         self.send(CMD["C2S_MOVE"], "12.5,8.0")
         self.send(CMD["C2S_PING"])
@@ -88,7 +105,16 @@ class Client:
 
 
 if __name__ == "__main__":
+    # 用法:
+    #   python client.py [host] [port] [用户名] [guest|register|login] [密码]
+    #   register/login 未传密码时会交互式提示，避免密码出现在命令行历史里
+    import getpass
+
     host = sys.argv[1] if len(sys.argv) > 1 else "127.0.0.1"
     port = int(sys.argv[2]) if len(sys.argv) > 2 else 9000
     name = sys.argv[3] if len(sys.argv) > 3 else "Player"
-    Client(host, port, name).run()
+    action = sys.argv[4] if len(sys.argv) > 4 else "guest"
+    password = sys.argv[5] if len(sys.argv) > 5 else ""
+    if action in ("register", "login") and not password:
+        password = getpass.getpass("密码: ")
+    Client(host, port, name).run(action, password)

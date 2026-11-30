@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""双客户端自动验证: 登录 / 玩家列表 / 聊天广播 / Ping-Pong。
+"""双客户端自动验证: 登录 / 玩家列表 / 聊天广播 / Ping-Pong / 账号注册登录。
 
 用法:
-    python tests/verify.py 127.0.0.1 9000
-    python tests/verify.py 106.52.75.214 9000
+    python verify.py 127.0.0.1 9000
+    python verify.py 106.52.75.214 9000
 """
 import socket
 import struct
@@ -18,9 +18,13 @@ C2S_LOGIN, S2C_LOGIN_RESP = 101, 201
 C2S_CHAT, S2C_CHAT = 102, 301
 C2S_PING, S2C_PONG = 104, 202
 S2C_PLAYER_LIST, S2C_NOTIFY = 303, 304
+C2S_REGISTER, S2C_REGISTER_RESP = 105, 203
+C2S_ACCOUNT_LOGIN, S2C_ACCOUNT_LOGIN_RESP = 106, 204
 NAME = {
     101: "C2S_LOGIN", 201: "LOGIN_RESP", 102: "C2S_CHAT", 301: "CHAT",
     104: "C2S_PING", 202: "PONG", 303: "PLAYER_LIST", 304: "NOTIFY",
+    105: "C2S_REGISTER", 203: "REGISTER_RESP",
+    106: "C2S_ACCOUNT_LOGIN", 204: "ACCOUNT_LOGIN_RESP",
 }
 
 
@@ -114,6 +118,30 @@ def main():
         print("\n--- PING/PONG 检查 ---")
         checks["Alice 收到 PONG"] = has(alice, S2C_PONG)
 
+        print("\n--- 账号系统检查 ---")
+        user = "bot" + str(int(time.time()))[-7:]
+        password = "Test@123456"
+        acct = Client("acct")
+        acct.send(C2S_REGISTER, user + "|" + password)
+        time.sleep(0.8)
+        checks["新账号注册成功"] = has(acct, S2C_REGISTER_RESP, "OK|")
+
+        # 换个连接用同一账号登录，验证确实从磁盘/内存账号库读到
+        acct2 = Client("acct2")
+        acct2.send(C2S_ACCOUNT_LOGIN, user + "|" + password)
+        time.sleep(0.8)
+        checks["账号登录成功"] = has(acct2, S2C_ACCOUNT_LOGIN_RESP, "OK|")
+
+        acct3 = Client("acct3")
+        acct3.send(C2S_ACCOUNT_LOGIN, user + "|" + "wrongpass")
+        time.sleep(0.8)
+        checks["错误密码被拒绝"] = has(acct3, S2C_ACCOUNT_LOGIN_RESP, "ERR|")
+
+        acct4 = Client("acct4")
+        acct4.send(C2S_REGISTER, user + "|" + password)
+        time.sleep(0.8)
+        checks["重复用户名被拒绝"] = has(acct4, S2C_REGISTER_RESP, "ERR|")
+
         print("\n--- Alice 收到的全部包 ---")
         for cmd, body in alice.got:
             print(" ", NAME.get(cmd, cmd), "|", body)
@@ -123,8 +151,8 @@ def main():
             print(("  OK   " if ok else "  FAIL ") + label)
         all_ok = all(checks.values())
         print("\n结论:", "全部通过" if all_ok else "存在失败项")
-        alice.close()
-        alice2.close()
+        for c in (alice, alice2, acct, acct2, acct3, acct4):
+            c.close()
         return 0 if all_ok else 1
     except Exception as e:
         print("验证失败:", type(e).__name__, e)

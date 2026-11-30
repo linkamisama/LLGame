@@ -9,7 +9,8 @@
 client/                     # 客户端代码
 ├── GameClient.cs           # Unity C# 客户端 (挂到 GameObject 上)
 ├── client.py               # Python 命令行测试客户端
-└── verify.py               # 自动双客户端验证脚本
+├── verify.py               # 自动双客户端验证脚本
+└── README.md               # 客户端说明
 
 server/                     # 服务端代码
 ├── CMakeLists.txt
@@ -17,10 +18,12 @@ server/                     # 服务端代码
 ├── include/
 │   ├── common.h            # 跨平台 socket 封装 (Windows Winsock / Linux POSIX)
 │   ├── packet.h            # 帧协议编解码 + 粘包拆包
-│   ├── session.h           # 连接会话
+│   ├── session.h           # 连接会话 (含 account_uid)
 │   ├── dispatcher.h        # cmd -> handler 分发
 │   ├── tcp_server.h        # 网络层
-│   ├── storage.h           # 存储接口 + 内存实现
+│   ├── storage.h           # 在线玩家存储接口 + 内存实现
+│   ├── account_store.h     # 账号存储: 本地文件 + 加盐哈希
+│   ├── sha256.h            # 自包含 SHA-256 (无第三方依赖)
 │   └── game_logic.h        # 游戏逻辑
 └── src/
     ├── main.cpp
@@ -45,8 +48,53 @@ server/                     # 服务端代码
 | 303 | S2C_PLAYER_LIST | →广播 | `id:名字;id:名字` |
 | 304 | S2C_NOTIFY | →广播 | 系统提示 |
 | 104 / 202 | PING / PONG | 双向 | 空 |
+| 105 | C2S_REGISTER | 客户端→服务端 | `用户名\|密码` |
+| 203 | S2C_REGISTER_RESP | 服务端→客户端 | `OK\|uid` 或 `ERR\|原因` |
+| 106 | C2S_ACCOUNT_LOGIN | 客户端→服务端 | `用户名\|密码` |
+| 204 | S2C_ACCOUNT_LOGIN_RESP | 服务端→客户端 | `OK\|uid\|用户名` 或 `ERR\|原因` |
 
-> 字符串 body 只为演示清晰。**生产环境请换成 protobuf / FlatBuffers**，并加账号鉴权、限流、心跳超时。
+> 字符串 body 只为演示清晰。**生产环境请换成 protobuf / FlatBuffers**，并加限流、心跳超时。
+
+## 账号系统（本地存盘，不入库）
+
+账号数据保存在服务端启动目录下的 `accounts.txt`，每行一条：
+
+```
+uid|用户名|salt_hex|sha256_hex
+1|alice|9f2c...|b3d1...
+```
+
+- **密码不明文落盘**：存的是 `SHA-256(盐 + ":" + 密码)`，盐为每账号随机 16 字节。
+- 用户名规则：3–32 位字母/数字/下划线；密码：6–64 字符，禁止 `|` 和控制字符。
+- 注册成功后服务端**直接视为已登录**（不必再发一次登录包）。
+- 服务重启后账号仍在（从文件加载）。
+- 启动可指定账号文件路径：`./game_server 9000 /path/to/accounts.txt`。
+
+> **安全提醒**：自带 SHA-256 + 盐仅用于本地示例，能防明文泄露和彩虹表，但**抗暴力破解能力有限**。正式上线请改为 argon2id / bcrypt / scrypt，并把密码传输放到 TLS 之后。
+
+### 客户端怎么用
+
+Python：
+
+```bash
+# 游客登录（旧行为）
+python client.py 127.0.0.1 9000 Alice
+
+# 注册（未给密码时交互式输入，不进命令行历史）
+python client.py 127.0.0.1 9000 alice register
+# 账号登录
+python client.py 127.0.0.1 9000 alice login
+```
+
+Unity：Inspector 里取消 `autoGuestLogin`，在账号区填用户名/密码，点「注册」或「账号登录」。
+
+### 自动验证
+
+```bash
+python verify.py 127.0.0.1 9000
+```
+
+除原有的登录/广播/PING 检查外，还会自动注册一个时间戳账号、换连接登录、并验证错误密码和重复用户名都被拒绝。
 
 ## 一、本地编译运行
 

@@ -2,6 +2,7 @@
 #include <iostream>
 #include <string>
 
+#include "account_store.h"
 #include "dispatcher.h"
 #include "game_logic.h"
 #include "storage.h"
@@ -18,10 +19,23 @@ int main(int argc, char* argv[]) {
         port = static_cast<std::uint16_t>(p);
     }
 
+    // 第二参数可选：账号存盘路径，默认 accounts.txt（相对于启动目录）
+    const std::string account_file =
+        argc > 2 ? argv[2] : "accounts.txt";
+
+    net::AccountStore accounts(account_file);
+    if (!accounts.load()) {
+        std::cerr << "failed to load account store: " << account_file
+                  << std::endl;
+        return 1;
+    }
+    std::cout << "account store loaded: " << accounts.size()
+              << " account(s) from " << account_file << std::endl;
+
     net::Dispatcher dispatcher;
     net::TcpServer server(port, dispatcher);
     net::MemoryStorage storage;
-    net::GameLogic logic(server, storage);
+    net::GameLogic logic(server, storage, accounts);
 
     logic.register_handlers(dispatcher);
     server.on_close([&logic](net::Session& s) { logic.on_disconnect(s); });

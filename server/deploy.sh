@@ -68,3 +68,5 @@ echo
 echo "部署完成。请在腾讯云控制台 防火墙 放行 TCP $PORT"
 echo "Unity 客户端填写: 公网IP + 端口 $PORT"
 echo "本地冒烟测试: python3 $DEST/tests/client.py <公网IP> $PORT Player1"
+echo "账号数据存于 $DEST/accounts.txt (服务以 root 运行, 目录可写)"
+echo "注意: 更新代码时勿删除 accounts.txt, 否则账号丢失"

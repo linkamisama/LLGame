@@ -9,37 +9,104 @@
 
 namespace net {
 
-GameLogic::GameLogic(TcpServer& server, IStorage& storage)
-    : server_(server), storage_(storage) {}
+GameLogic::GameLogic(TcpServer& server, IStorage& storage,
+                     AccountStore& accounts)
+    : server_(server), storage_(storage), accounts_(accounts) {}
 
 void GameLogic::register_handlers(Dispatcher& d) {
     using namespace std::placeholders;
     d.on(C2S_LOGIN,
          std::bind(&GameLogic::handle_login, this, _1, _2));
+    d.on(C2S_REGISTER,
+         std::bind(&GameLogic::handle_register, this, _1, _2));
+    d.on(C2S_ACCOUNT_LOGIN,
+         std::bind(&GameLogic::handle_account_login, this, _1, _2));
     d.on(C2S_CHAT, std::bind(&GameLogic::handle_chat, this, _1, _2));
     d.on(C2S_MOVE, std::bind(&GameLogic::handle_move, this, _1, _2));
     d.on(C2S_PING, std::bind(&GameLogic::handle_ping, this, _1, _2));
 }
 
-void GameLogic::handle_login(Session& session, const std::string& body) {
-    // body 约定为玩家名 (生产环境应走 protobuf + 账号鉴权)
-    if (body.empty() || body.size() > 32) {
-        server_.send_to(session.id(), S2C_LOGIN_RESP, "ERR|invalid name");
-        return;
+bool GameLogic::split_credentials(const std::string& body, std::string& user,
+                                  std::string& pass) {
+    const std::size_t sep = body.find('|');
+    if (sep == std::string::npos) {
+        return false;
     }
-    session.set_name(body);
+    user = body.substr(0, sep);
+    pass = body.substr(sep + 1);
+    return true;
+}
+
+void GameLogic::complete_login(Session& session, const std::string& name,
+                               std::uint32_t uid) {
+    session.set_name(name);
+    session.set_account_uid(uid);
     session.set_logged_in(true);
 
     Player p;
     p.id = session.id();
-    p.name = session.name();
+    p.name = name;
     storage_.save(p);
 
+    server_.broadcast(S2C_NOTIFY, name + " joined", session.id());
+    broadcast_player_list();
+    log("logic", "login: " + name + " (uid=" + std::to_string(uid) + ")");
+}
+
+void GameLogic::handle_login(Session& session, const std::string& body) {
+    // 游客登录（保留兼容）：body 即玩家名，不经过账号系统
+    if (body.empty() || body.size() > 32) {
+        server_.send_to(session.id(), S2C_LOGIN_RESP, "ERR|invalid name");
+        return;
+    }
     server_.send_to(session.id(), S2C_LOGIN_RESP,
                     "OK|" + std::to_string(session.id()));
-    server_.broadcast(S2C_NOTIFY, session.name() + " joined", session.id());
-    broadcast_player_list();
-    log("logic", "login: " + session.name());
+    complete_login(session, body, 0);
+}
+
+void GameLogic::handle_register(Session& session, const std::string& body) {
+    std::string user, pass;
+    if (!split_credentials(body, user, pass)) {
+        server_.send_to(session.id(), S2C_REGISTER_RESP,
+                        "ERR|malformed credentials");
+        return;
+    }
+    std::uint32_t uid = 0;
+    const AccountResult r = accounts_.register_account(user, pass, uid);
+    if (r != AccountResult::Ok) {
+        server_.send_to(session.id(), S2C_REGISTER_RESP,
+                        std::string("ERR|") + account_result_message(r));
+        log("logic", "register failed for " + user + ": " +
+                         account_result_message(r));
+        return;
+    }
+    server_.send_to(session.id(), S2C_REGISTER_RESP,
+                    "OK|" + std::to_string(uid));
+    // 注册成功后直接视为登录，省去再发一次登录包
+    complete_login(session, user, uid);
+    log("logic", "registered: " + user);
+}
+
+void GameLogic::handle_account_login(Session& session,
+                                     const std::string& body) {
+    std::string user, pass;
+    if (!split_credentials(body, user, pass)) {
+        server_.send_to(session.id(), S2C_ACCOUNT_LOGIN_RESP,
+                        "ERR|malformed credentials");
+        return;
+    }
+    std::uint32_t uid = 0;
+    const AccountResult r = accounts_.login(user, pass, uid);
+    if (r != AccountResult::Ok) {
+        server_.send_to(session.id(), S2C_ACCOUNT_LOGIN_RESP,
+                        std::string("ERR|") + account_result_message(r));
+        log("logic", "login failed for " + user + ": " +
+                         account_result_message(r));
+        return;
+    }
+    server_.send_to(session.id(), S2C_ACCOUNT_LOGIN_RESP,
+                    "OK|" + std::to_string(uid) + "|" + user);
+    complete_login(session, user, uid);
 }
 
 void GameLogic::handle_chat(Session& session, const std::string& body) {

@@ -18,6 +18,7 @@ public class GameClient : MonoBehaviour
     public string host = "127.0.0.1";
     public int port = 9000;
     public string playerName = "UnityPlayer";
+    public bool autoGuestLogin = true;  // 连接后自动以游客身份登录（旧行为）
 
     // 与服务端 packet.h 保持一致
     public static class Cmd
@@ -32,6 +33,11 @@ public class GameClient : MonoBehaviour
         public const ushort S2C_NOTIFY = 304;
         public const ushort C2S_PING = 104;
         public const ushort S2C_PONG = 202;
+        // 账号系统
+        public const ushort C2S_REGISTER = 105;
+        public const ushort S2C_REGISTER_RESP = 203;
+        public const ushort C2S_ACCOUNT_LOGIN = 106;
+        public const ushort S2C_ACCOUNT_LOGIN_RESP = 204;
     }
 
     private TcpClient tcp;
@@ -45,6 +51,8 @@ public class GameClient : MonoBehaviour
     private readonly object queueLock = new object();
 
     public event Action<string> OnLoginResult;
+    public event Action<string> OnRegisterResult;
+    public event Action<string> OnAccountLoginResult;
     public event Action<string, string> OnChat;
     public event Action<uint, float, float> OnMove;
     public event Action<string> OnPlayerList;
@@ -56,6 +64,10 @@ public class GameClient : MonoBehaviour
     private readonly List<string> chatLog = new List<string>();
     private const int MaxChatLog = 8;
     private Vector2 chatScroll;
+
+    // 账号界面输入
+    private string accountUser = "";
+    private string accountPass = "";
 
     void Start()
     {
@@ -75,7 +87,8 @@ public class GameClient : MonoBehaviour
             recvThread.Start();
             SetStatus("已连接 " + host + ":" + port);
             Enqueue(() => OnConnectionChanged?.Invoke(true));
-            Send(Cmd.C2S_LOGIN, playerName);
+            if (autoGuestLogin)
+                Send(Cmd.C2S_LOGIN, playerName);
         }
         catch (Exception e)
         {
@@ -102,6 +115,30 @@ public class GameClient : MonoBehaviour
         {
             SetStatus("发送失败: " + e.Message);
         }
+    }
+
+    /// <summary>注册账号（成功后服务端会直接视为已登录）。</summary>
+    public void Register(string username, string password)
+    {
+        if (!running) { SetStatus("未连接, 无法注册"); return; }
+        if (string.IsNullOrEmpty(username) || string.IsNullOrEmpty(password))
+        {
+            SetStatus("用户名或密码为空");
+            return;
+        }
+        Send(Cmd.C2S_REGISTER, username + "|" + password);
+    }
+
+    /// <summary>用已有账号登录。</summary>
+    public void AccountLogin(string username, string password)
+    {
+        if (!running) { SetStatus("未连接, 无法登录"); return; }
+        if (string.IsNullOrEmpty(username) || string.IsNullOrEmpty(password))
+        {
+            SetStatus("用户名或密码为空");
+            return;
+        }
+        Send(Cmd.C2S_ACCOUNT_LOGIN, username + "|" + password);
     }
 
     private void RecvLoop()
@@ -178,6 +215,14 @@ public class GameClient : MonoBehaviour
                 AppendLog("[系统] 登录: " + body);
                 OnLoginResult?.Invoke(body);
                 break;
+            case Cmd.S2C_REGISTER_RESP:
+                AppendLog("[注册] " + body);
+                OnRegisterResult?.Invoke(body);
+                break;
+            case Cmd.S2C_ACCOUNT_LOGIN_RESP:
+                AppendLog("[账号登录] " + body);
+                OnAccountLoginResult?.Invoke(body);
+                break;
             case Cmd.S2C_CHAT:
             {
                 int sep = body.IndexOf('|');
@@ -243,9 +288,27 @@ public class GameClient : MonoBehaviour
 
     void OnGUI()
     {
-        GUILayout.BeginArea(new Rect(10, 10, 420, 440), GUI.skin.box);
+        GUILayout.BeginArea(new Rect(10, 10, 420, 560), GUI.skin.box);
         GUILayout.Label("状态: " + status);
         GUILayout.Label("玩家: " + playerName);
+
+        GUILayout.Label("--- 账号 ---");
+        GUILayout.BeginHorizontal();
+        GUILayout.Label("用户名", GUILayout.Width(56));
+        accountUser = GUILayout.TextField(accountUser);
+        GUILayout.EndHorizontal();
+        GUILayout.BeginHorizontal();
+        GUILayout.Label("密码", GUILayout.Width(56));
+        accountPass = GUILayout.PasswordField(accountPass, '*');
+        GUILayout.EndHorizontal();
+        GUILayout.BeginHorizontal();
+        if (GUILayout.Button("注册"))
+            Register(accountUser, accountPass);
+        if (GUILayout.Button("账号登录"))
+            AccountLogin(accountUser, accountPass);
+        if (GUILayout.Button("游客登录"))
+            Send(Cmd.C2S_LOGIN, playerName);
+        GUILayout.EndHorizontal();
 
         GUILayout.Label("--- 消息 ---");
         chatScroll = GUILayout.BeginScrollView(chatScroll, GUILayout.Height(220));

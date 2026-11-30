@@ -31,6 +31,10 @@ public:
     bool logged_in() const { return logged_in_; }
     void set_logged_in(bool v) { logged_in_ = v; }
 
+    // 账号登录后记录 uid（游客登录为 0）
+    std::uint32_t account_uid() const { return account_uid_; }
+    void set_account_uid(std::uint32_t uid) { account_uid_ = uid; }
+
 private:
     socket_t fd_;
     std::uint32_t id_;
@@ -38,6 +42,7 @@ private:
     float x_ = 0.0f;
     float y_ = 0.0f;
     bool logged_in_ = false;
+    std::uint32_t account_uid_ = 0;
     std::string in_buf_;
     std::string out_buf_;
 };

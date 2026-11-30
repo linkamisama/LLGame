@@ -26,6 +26,11 @@ enum Cmd : std::uint16_t {
     S2C_NOTIFY = 304,
     C2S_PING = 104,
     S2C_PONG = 202,
+    // 账号系统: body 均为 "用户名|密码"
+    C2S_REGISTER = 105,
+    S2C_REGISTER_RESP = 203,
+    C2S_ACCOUNT_LOGIN = 106,
+    S2C_ACCOUNT_LOGIN_RESP = 204,
 };
 
 inline std::uint32_t read_u32_le(const char* p) {
