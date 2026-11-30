@@ -19,6 +19,7 @@ public class GameClient : MonoBehaviour
     public int port = 9000;
     public string playerName = "UnityPlayer";
     public bool autoGuestLogin = true;  // 连接后自动以游客身份登录（旧行为）
+    public bool showIMGUI = false;      // 默认关闭旧 IMGUI 面板，改用 UGUI
     [Tooltip("自动心跳间隔（秒），需小于服务端 heartbeat 超时，默认服务端为 60 秒")]
     public float heartbeatIntervalSeconds = 15f;
 
@@ -60,6 +61,7 @@ public class GameClient : MonoBehaviour
     public event Action<string> OnPlayerList;
     public event Action<string> OnNotice;
     public event Action<bool> OnConnectionChanged;
+    public event Action OnPong;  // UGUI 心跳状态用
 
     private string chatInput = "";
     private string status = "未连接";
@@ -267,6 +269,7 @@ public class GameClient : MonoBehaviour
                 break;
             case Cmd.S2C_PONG:
                 lastPongTime = Time.realtimeSinceStartup;
+                OnPong?.Invoke();
                 break;
         }
     }
@@ -305,8 +308,12 @@ public class GameClient : MonoBehaviour
         try { stream?.Close(); tcp?.Close(); } catch { }
     }
 
+    /// <summary>供 UGUI 面板读取当前连接状态文本。</summary>
+    public string Status { get { return status; } }
+
     void OnGUI()
     {
+        if (!showIMGUI) return;  // UGUI 模式下不绘制旧 IMGUI 面板
         // 设计稿坐标系：按屏幕/安全区等比缩放，手机竖屏、横屏和桌面都能完整显示
         const float designW = 420f;
         const float designH = 580f;

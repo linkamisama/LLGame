@@ -6,9 +6,20 @@
 
 | 文件 | 用途 |
 |---|---|
-| `GameClient.cs` | Unity C# 客户端，挂到 GameObject 上即可连接服务器 |
+| `GameClient.cs` | 网络通信层（TCP 收发 / 拆包 / 事件），挂到 GameObject 上 |
+| `GameClientUGUI.cs` | **推荐**：UGUI 面板，自动建 Canvas，只保留账号登录，无游客功能 |
 
-## Unity 接入（`GameClient.cs`）
+## UGUI 接入（`GameClientUGUI.cs`，推荐）
+
+1. 把 `GameClient.cs` 和 `GameClientUGUI.cs` 一起拖进 `Assets/Scripts/`。
+2. 新建空 GameObject，只挂 `GameClientUGUI` 一个脚本即可（会自动添加 `GameClient`）。
+3. `GameClientUGUI` 会自动关闭游客登录和旧的 IMGUI 面板，运行时自动创建 Canvas、CanvasScaler、EventSystem 和全部控件，**不需要手动摆 UI 或做 prefab**。
+4. Inspector 里 `referenceResolution` 默认 `720×1280`，按屏幕宽高 0.5 权重缩放；刘海屏/状态栏通过 `Screen.safeArea` 自动避让。
+5. 面板内容：用户名 / 密码输入 → 「注册」「账号登录」；聊天输入 + 发送；移动坐标；Ping；上方显示连接状态和心跳，下方是滚动消息日志。
+6. 中文字体：留空 `uiFont` 时自动按 `Microsoft YaHei → SimHei → Noto Sans CJK SC → PingFang SC → Arial` 顺序找系统字体；显示方块就手动拖一个含中文的字体进去。
+7. 想恢复旧的 IMGUI 调试面板，把 `GameClient.showIMGUI` 勾上即可（两个面板会同时出现，一般不用）。
+
+## Unity 接入（仅 `GameClient.cs`，IMGUI 调试面板）
 
 1. 把 `GameClient.cs` 拖进 Unity 工程的 `Assets/Scripts/`。
 2. 新建空 GameObject，挂上 `GameClient` 组件。
@@ -20,14 +31,10 @@
 
 ## 手机屏幕适配
 
-界面用 **IMGUI 设计稿坐标 + 等比缩放**：代码里按 `420 × 580` 的逻辑尺寸排版（`OnGUI` 顶部的 `designW` / `designH`），运行时根据 `Screen.safeArea`（刘海屏/状态栏安全区）计算缩放，居中显示。
+- **UGUI（推荐）**：`GameClientUGUI` 用 `CanvasScaler.ScaleWithScreenSize`（参考分辨率 `720×1280`，宽高权重 0.5）做适配，安全区用 `Screen.safeArea` 改根节点 anchor；按钮/输入框高度按参考分辨率写死，由 Canvas 统一缩放。改版式只动 `BuildUI()` 里的尺寸。
+- **IMGUI（旧调试面板）**：按 `420 × 580` 的逻辑尺寸排版（`OnGUI` 顶部的 `designW` / `designH`），运行时根据 `Screen.safeArea` 计算缩放，系数 `Mathf.Clamp(..., 1f, 2.4f)` 居中绘制。改版式只改 `designW` / `designH` 和各行 `GUILayout.Height(...)`。
 
-- 缩放系数 `Mathf.Clamp(..., 1f, 2.4f)`：手机会自动放大到能填满屏幕宽度，桌面也不会小得看不清。
-- 按钮高度统一 40px 逻辑像素（实际随缩放放大），输入框 36px，适合手指点击。
-- 聊天日志区高度 180px 逻辑像素，横竖屏都不会挤出面板。
-- 改版式只改 `OnGUI` 里的 `designW` / `designH` 和各行 `GUILayout.Height(...)`，不用管具体手机分辨率。
-
-> 注意：这是 IMGUI（`OnGUI`）方案，适合调试面板。正式上线建议换成 UGUI / UI Toolkit + Canvas Scaler，做更精细的多分辨率适配。
+> IMGUI 方案只适合调试面板；正式发布请用 UGUI 这一套。
 
 ## 联机验证（不用 Python）
 
