@@ -16,7 +16,8 @@ server/                     # 服务端代码
 ├── include/
 │   ├── common.h            # 跨平台 socket 封装 (Windows Winsock / Linux POSIX)
 │   ├── packet.h            # 帧协议编解码 + 粘包拆包
-│   ├── session.h           # 连接会话 (含 account_uid)
+│   ├── session.h           # 连接会话 (含 account_uid / 心跳 / 频率计数)
+│   ├── server_limits.h            # 限流与心跳配置 (支持环境变量覆盖)
 │   ├── dispatcher.h        # cmd -> handler 分发
 │   ├── tcp_server.h        # 网络层
 │   ├── storage.h           # 在线玩家存储接口 + 内存实现
@@ -51,7 +52,7 @@ server/                     # 服务端代码
 | 106 | C2S_ACCOUNT_LOGIN | 客户端→服务端 | `用户名\|密码` |
 | 204 | S2C_ACCOUNT_LOGIN_RESP | 服务端→客户端 | `OK\|uid\|用户名` 或 `ERR\|原因` |
 
-> 字符串 body 只为演示清晰。**生产环境请换成 protobuf / FlatBuffers**，并加限流、心跳超时。
+> 字符串 body 只为演示清晰。**生产环境请换成 protobuf / FlatBuffers**，并按实际压测调整下面的限流参数。
 
 ## 账号系统（本地存盘，不入库）
 
@@ -73,6 +74,39 @@ uid|用户名|salt_hex|sha256_hex
 ### 客户端怎么用（Unity）
 
 Inspector 里取消 `autoGuestLogin`，在账号区填用户名/密码，点「注册」或「账号登录」；保持勾选则连接后自动游客登录。
+
+## 限流与心跳（防刷 / 防慢速攻击）
+
+服务端在网络层统一做防护，业务逻辑不用改：
+
+| 机制 | 默认值 | 行为 |
+|---|---|---|
+| 全局连接上限 | 200 | 超过直接拒绝新连接 |
+| 单 IP 连接上限 | 5 | 同一 IP 第 6 条连接直接拒绝（日志 `rejected: per-IP connection limit`） |
+| 消息频率 | 40 包/秒/连接 | 1 秒窗口，超限的包丢弃并提示一次；累计超过 5 次断开 |
+| 心跳超时 | 60 秒 | 60 秒没有任何收包就断开客户端 |
+| 收包缓冲 | 512 KB | 半截包把缓冲撑爆就断开（防慢速粘包攻击） |
+| 发包缓冲 | 2 MB | 客户端不读数据导致堆积时丢弃新帧（防内存打满） |
+| 未登录命令白名单 | 101/105/106/104 | 未登录只能注册/登录/心跳，其他命令直接断开 |
+
+Unity 客户端默认每 15 秒自动发一次 `C2S_PING`（Inspector 里可改 `heartbeatIntervalSeconds`），保证正常在线不会被心跳踢掉；GUI 上会显示距上次 PONG 的时间。
+
+**调参不用改代码**，启动时用环境变量覆盖（systemd 里写在 `[Service]` 的 `Environment=` 即可）：
+
+```bash
+LLGAME_MAX_SESSIONS=200 \
+LLGAME_MAX_IP_CONN=5 \
+LLGAME_MSG_PER_SEC=40 \
+LLGAME_MAX_VIOLATIONS=5 \
+LLGAME_HEARTBEAT_SEC=60 \
+LLGAME_MAX_PENDING_KB=512 \
+LLGAME_MAX_OUT_KB=2048 \
+./build/game_server 9000
+```
+
+启动日志会打印实际生效的 `limits: ...`。日志 tag 为 `[limit]`，可用 `journalctl -u llgame -f | grep limit` 观察触发情况。
+
+> 注意：单 IP 连接上限按**服务端看到的 IP**计数。如果大量玩家在同一个 NAT/公司出口后面，需要调大 `LLGAME_MAX_IP_CONN`；更精细的防护应放在云厂商安全组 / CDN 层。
 
 ### 联机验证（不用 Python）
 
@@ -243,4 +277,4 @@ journalctl -u llgame -f
 2. 网关与逻辑拆进程，中间用无锁队列 / ZeroMQ。
 3. 接入 Redis（在线状态、排行榜、匹配），MySQL 落盘。
 4. 战斗用 UDP + KCP / 帧同步，非战斗逻辑继续走 TCP。
-5. 加心跳超时、限流、日志与监控（Prometheus + Grafana）。
+5. 接入日志与监控（Prometheus + Grafana），观察 `[limit]` 触发频率并动态调参。

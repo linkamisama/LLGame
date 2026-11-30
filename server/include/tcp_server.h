@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -8,6 +9,7 @@
 
 #include "common.h"
 #include "dispatcher.h"
+#include "server_limits.h"
 #include "session.h"
 
 namespace net {
@@ -18,13 +20,15 @@ class TcpServer {
 public:
     using CloseCallback = std::function<void(Session&)>;
 
-    TcpServer(std::uint16_t port, const Dispatcher& dispatcher);
+    TcpServer(std::uint16_t port, const Dispatcher& dispatcher,
+              Limits limits = Limits{});
     ~TcpServer();
 
     bool init();
     void run();
 
     void on_close(CloseCallback cb) { on_close_ = std::move(cb); }
+    const Limits& limits() const { return limits_; }
 
     // 广播给所有已连接会话 (可排除指定 id)
     void broadcast(std::uint16_t cmd, const std::string& body,
@@ -39,10 +43,14 @@ private:
     void handle_read(Session& session);
     void handle_write(Session& session);
     void close_session(std::uint32_t id);
+    void check_timeouts(std::chrono::steady_clock::time_point now);
+    void reject(socket_t fd, const std::string& reason);
+    bool allowed_before_login(std::uint16_t cmd) const;
 
     std::uint16_t port_;
     socket_t listen_fd_ = kInvalidSocket;
     const Dispatcher& dispatcher_;
+    Limits limits_;
     bool running_ = false;
 
     std::unordered_map<std::uint32_t, std::unique_ptr<Session>> sessions_;

@@ -19,6 +19,8 @@ public class GameClient : MonoBehaviour
     public int port = 9000;
     public string playerName = "UnityPlayer";
     public bool autoGuestLogin = true;  // 连接后自动以游客身份登录（旧行为）
+    [Tooltip("自动心跳间隔（秒），需小于服务端 heartbeat 超时，默认服务端为 60 秒")]
+    public float heartbeatIntervalSeconds = 15f;
 
     // 与服务端 packet.h 保持一致
     public static class Cmd
@@ -69,6 +71,10 @@ public class GameClient : MonoBehaviour
     private string accountUser = "";
     private string accountPass = "";
 
+    // 自动心跳：服务端 60 秒无收包会踢人，这里每 15 秒发一次 Ping
+    private float lastPingTime;
+    private float lastPongTime = -1f;
+
     void Start()
     {
         Connect();
@@ -83,6 +89,8 @@ public class GameClient : MonoBehaviour
             tcp.Connect(host, port);
             stream = tcp.GetStream();
             running = true;
+            lastPingTime = Time.realtimeSinceStartup;
+            lastPongTime = -1f;
             recvThread = new Thread(RecvLoop) { IsBackground = true };
             recvThread.Start();
             SetStatus("已连接 " + host + ":" + port);
@@ -257,6 +265,9 @@ public class GameClient : MonoBehaviour
                 AppendLog("[系统] " + body);
                 OnNotice?.Invoke(body);
                 break;
+            case Cmd.S2C_PONG:
+                lastPongTime = Time.realtimeSinceStartup;
+                break;
         }
     }
 
@@ -266,6 +277,14 @@ public class GameClient : MonoBehaviour
         {
             while (mainThreadQueue.Count > 0)
                 mainThreadQueue.Dequeue()();
+        }
+
+        // 保活：服务端超过 heartbeat 秒没收到任何包会断开连接
+        if (running && stream != null && heartbeatIntervalSeconds > 0f &&
+            Time.realtimeSinceStartup - lastPingTime >= heartbeatIntervalSeconds)
+        {
+            lastPingTime = Time.realtimeSinceStartup;
+            Send(Cmd.C2S_PING);
         }
     }
 
@@ -288,9 +307,12 @@ public class GameClient : MonoBehaviour
 
     void OnGUI()
     {
-        GUILayout.BeginArea(new Rect(10, 10, 420, 560), GUI.skin.box);
+        GUILayout.BeginArea(new Rect(10, 10, 420, 580), GUI.skin.box);
         GUILayout.Label("状态: " + status);
         GUILayout.Label("玩家: " + playerName);
+        GUILayout.Label("心跳: " + (lastPongTime < 0f
+            ? "等待中"
+            : Mathf.FloorToInt(Time.realtimeSinceStartup - lastPongTime) + " 秒前 PONG"));
 
         GUILayout.Label("--- 账号 ---");
         GUILayout.BeginHorizontal();

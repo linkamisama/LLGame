@@ -5,6 +5,7 @@
 #include "account_store.h"
 #include "dispatcher.h"
 #include "game_logic.h"
+#include "server_limits.h"
 #include "storage.h"
 #include "tcp_server.h"
 
@@ -32,8 +33,10 @@ int main(int argc, char* argv[]) {
     std::cout << "account store loaded: " << accounts.size()
               << " account(s) from " << account_file << std::endl;
 
+    const net::Limits limits = net::Limits::from_env();
+
     net::Dispatcher dispatcher;
-    net::TcpServer server(port, dispatcher);
+    net::TcpServer server(port, dispatcher, limits);
     net::MemoryStorage storage;
     net::GameLogic logic(server, storage, accounts);
 
