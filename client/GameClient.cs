@@ -8,12 +8,13 @@ using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 /// <summary>
-/// Unity C# 客户端（网络层 + 两阶段 UGUI）。
+/// Unity C# 客户端（网络层 + 纯 prefab 驱动的 UGUI）。
 /// 协议: [4 字节长度(小端, 含 6 字节头)] [2 字节 cmd(小端)] [UTF-8 body]
 ///
-/// 用法: 新建空 GameObject, 挂上本脚本即可。运行时自动创建 Canvas 与全部控件。
-/// 界面分两步：启动只显示登录页（注册 / 账号登录）；收到 OK 响应后切到聊天页。
-/// 网络收包在后台线程, 通过主线程队列派发, 避免 Unity API 跨线程报错。
+/// 用法: 新建空 GameObject 挂上本脚本，把做好的 UI prefab 拖到 uiPrefab 字段。
+/// prefab 根节点需挂 Canvas；节点命名必须按 README 的层级约定，代码按名字找控件绑定。
+/// 启动只显示登录页，收到服务端 OK 响应后切到聊天页。
+/// 网络收包在后台线程，通过主线程队列派发，避免 Unity API 跨线程报错。
 /// </summary>
 [DisallowMultipleComponent]
 public class GameClient : MonoBehaviour
@@ -22,10 +23,9 @@ public class GameClient : MonoBehaviour
     public string host = "106.52.75.214";
     public int port = 9000;
 
-    [Header("UGUI 外观")]
-    [Tooltip("留空则自动选系统中文字体")]
-    public Font uiFont;
-    public Vector2 referenceResolution = new Vector2(720f, 1280f);
+    [Header("UI Prefab")]
+    [Tooltip("拖入做好的 UI prefab（根节点需挂 Canvas），控件命名见 client/README.md")]
+    public GameObject uiPrefab;
 
     [Tooltip("自动心跳间隔（秒），需小于服务端 heartbeat 超时，默认服务端为 60 秒")]
     public float heartbeatIntervalSeconds = 15f;
@@ -76,8 +76,8 @@ public class GameClient : MonoBehaviour
     private float lastPongTime = -1f;
     private bool loggedIn;
 
-    // ---- UGUI 控件 ----
-    private Font font;
+    // ---- 从 prefab 绑定的控件 ----
+    private GameObject uiRoot;
     private RectTransform safeRoot;
     private GameObject loginPanel;
     private GameObject chatPanel;
@@ -99,14 +99,145 @@ public class GameClient : MonoBehaviour
 
     void Awake()
     {
-        font = uiFont != null ? uiFont : PickFont();
-        BuildUI();
+        if (!BindUI())
+        {
+            Debug.LogError("[GameClient] UI prefab 绑定失败，请检查 uiPrefab 与节点命名（见 client/README.md）。");
+            enabled = false;
+            return;
+        }
     }
 
     void Start()
     {
-        Connect();
+        if (enabled) Connect();
     }
+
+    // ---------------------------------------------------------------- prefab 绑定
+
+    /// <summary>实例化 prefab 并按约定名字找控件。缺任一必要节点都会报错并返回 false。</summary>
+    private bool BindUI()
+    {
+        if (uiPrefab == null)
+        {
+            Debug.LogError("[GameClient] uiPrefab 为空，请把 UI prefab 拖到 Inspector 的 uiPrefab 字段。");
+            return false;
+        }
+
+        uiRoot = Instantiate(uiPrefab, transform);
+        uiRoot.name = "LLGame_UI";
+
+        // 根节点必须是 Canvas
+        if (uiRoot.GetComponent<Canvas>() == null)
+            Debug.LogError("[GameClient] uiPrefab 根节点需要挂 Canvas 组件。");
+
+        EnsureEventSystem();
+
+        bool ok = true;
+        safeRoot = BindRect("SafeAreaRoot", ref ok);
+        loginPanel = BindGo("SafeAreaRoot/LoginPanel", ref ok);
+        chatPanel = BindGo("SafeAreaRoot/ChatPanel", ref ok);
+
+        loginStatusText = BindText("SafeAreaRoot/LoginPanel/StatusText", ref ok);
+        loginErrorText   = BindText("SafeAreaRoot/LoginPanel/ErrorText", ref ok);
+        chatUserText     = BindText("SafeAreaRoot/ChatPanel/UserText", ref ok);
+        statusText       = BindText("SafeAreaRoot/ChatPanel/StatusText", ref ok);
+        heartbeatText    = BindText("SafeAreaRoot/ChatPanel/HeartbeatText", ref ok);
+        chatText         = BindText("SafeAreaRoot/ChatPanel/ChatScroll/Viewport/Content/ChatText", ref ok);
+
+        userInput  = BindInput("SafeAreaRoot/LoginPanel/UserInput", ref ok);
+        passInput  = BindInput("SafeAreaRoot/LoginPanel/PassInput", ref ok);
+        chatInput  = BindInput("SafeAreaRoot/ChatPanel/ChatInput", ref ok);
+
+        chatScroll = BindComp<ScrollRect>("SafeAreaRoot/ChatPanel/ChatScroll", ref ok);
+
+        BindClick("SafeAreaRoot/LoginPanel/RegisterButton", OnRegisterClick, ref ok);
+        BindClick("SafeAreaRoot/LoginPanel/LoginButton", OnLoginClick, ref ok);
+        BindClick("SafeAreaRoot/ChatPanel/SendButton", OnSendClick, ref ok);
+        BindClick("SafeAreaRoot/ChatPanel/MoveButton", OnMoveClick, ref ok);
+        BindClick("SafeAreaRoot/ChatPanel/PingButton", OnPingClick, ref ok);
+
+        if (!ok) return false;
+
+        chatPanel.SetActive(false);   // 启动只显示登录页
+        Append("[系统] 界面已就绪");
+        return true;
+    }
+
+    private Transform Find(string path, ref bool ok)
+    {
+        if (uiRoot == null) { ok = false; return null; }
+        Transform t = uiRoot.transform.Find(path);
+        if (t == null)
+        {
+            Debug.LogError("[GameClient] prefab 缺少节点: " + path);
+            ok = false;
+        }
+        return t;
+    }
+
+    private GameObject BindGo(string path, ref bool ok)
+    {
+        Transform t = Find(path, ref ok);
+        return t != null ? t.gameObject : null;
+    }
+
+    private RectTransform BindRect(string path, ref bool ok)
+    {
+        Transform t = Find(path, ref ok);
+        if (t == null) return null;
+        RectTransform rt = t.GetComponent<RectTransform>();
+        if (rt == null) { Debug.LogError("[GameClient] 节点缺少 RectTransform: " + path); ok = false; }
+        return rt;
+    }
+
+    private Text BindText(string path, ref bool ok)
+    {
+        Transform t = Find(path, ref ok);
+        return t != null ? BindComp<Text>(t, path, ref ok) : null;
+    }
+
+    private InputField BindInput(string path, ref bool ok)
+    {
+        Transform t = Find(path, ref ok);
+        return t != null ? BindComp<InputField>(t, path, ref ok) : null;
+    }
+
+    private T BindComp<T>(string path, ref bool ok) where T : Component
+    {
+        Transform t = Find(path, ref ok);
+        return t != null ? BindComp<T>(t, path, ref ok) : null;
+    }
+
+    private T BindComp<T>(Transform t, string path, ref bool ok) where T : Component
+    {
+        T c = t.GetComponent<T>();
+        if (c == null)
+        {
+            Debug.LogError("[GameClient] 节点缺少 " + typeof(T).Name + " 组件: " + path);
+            ok = false;
+        }
+        return c;
+    }
+
+    private void BindClick(string path, UnityEngine.Events.UnityAction action, ref bool ok)
+    {
+        Button btn = BindComp<Button>(path, ref ok);
+        if (btn != null) btn.onClick.AddListener(action);
+    }
+
+    private static void EnsureEventSystem()
+    {
+        if (UnityEngine.Object.FindObjectOfType<EventSystem>() != null) return;
+        GameObject go = new GameObject("EventSystem");
+        go.AddComponent<EventSystem>();
+#if ENABLE_INPUT_SYSTEM && PACKAGE_INPUTSYSTEM
+        go.AddComponent<UnityEngine.InputSystem.UI.InputSystemUIInputModule>();
+#else
+        go.AddComponent<StandaloneInputModule>();
+#endif
+    }
+
+    // ---------------------------------------------------------------- 网络
 
     public void Connect()
     {
@@ -344,6 +475,8 @@ public class GameClient : MonoBehaviour
                 mainThreadQueue.Dequeue()();
         }
 
+        if (!enabled) return;
+
         // 安全区：避开刘海 / 状态栏
         if (safeRoot != null && Screen.width > 0 && Screen.height > 0)
         {
@@ -389,306 +522,6 @@ public class GameClient : MonoBehaviour
     {
         running = false;
         try { stream?.Close(); tcp?.Close(); } catch { }
-    }
-
-    // ---------------------------------------------------------------- UI 构建
-
-    private void BuildUI()
-    {
-        GameObject canvasGo = new GameObject("LLGame_UGUI_Canvas");
-        Canvas canvas = canvasGo.AddComponent<Canvas>();
-        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        canvas.sortingOrder = 100;
-
-        CanvasScaler scaler = canvasGo.AddComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = referenceResolution;
-        // 0 = 完全按宽度匹配：分辨率/宽高比怎么变，画布逻辑宽度恒等于参考宽，控件宽度不变。
-        scaler.matchWidthOrHeight = 0f;
-        canvasGo.AddComponent<GraphicRaycaster>();
-        EnsureEventSystem();
-
-        // 安全区根节点：Update 里按 Screen.safeArea 改 anchor，避开刘海/状态栏
-        safeRoot = CreateRect("SafeAreaRoot", canvasGo.transform);
-        Stretch(safeRoot);
-        Image safeBg = safeRoot.gameObject.AddComponent<Image>();
-        safeBg.color = new Color(0f, 0f, 0f, 0.35f);
-        safeBg.raycastTarget = false;
-
-        loginPanel = CreatePanel("LoginPanel", safeRoot);
-        BuildLoginUI(loginPanel.transform);
-
-        chatPanel = CreatePanel("ChatPanel", safeRoot);
-        BuildChatUI(chatPanel.transform);
-        chatPanel.SetActive(false);   // 启动只显示登录页
-    }
-
-    private static GameObject CreatePanel(string name, Transform parent)
-    {
-        RectTransform rt = CreateRect(name, parent);
-        Stretch(rt);
-        Image bg = rt.gameObject.AddComponent<Image>();
-        bg.color = new Color(0.04f, 0.05f, 0.07f, 0.98f);
-        return rt.gameObject;
-    }
-
-    /// <summary>面板里居中的卡片：宽度固定 680，高度按安全区拉伸。</summary>
-    private static RectTransform CreateCard(Transform parent)
-    {
-        RectTransform card = CreateRect("Card", parent);
-        card.anchorMin = new Vector2(0.5f, 0f);
-        card.anchorMax = new Vector2(0.5f, 1f);
-        card.pivot = new Vector2(0.5f, 0.5f);
-        card.anchoredPosition = Vector2.zero;
-        card.sizeDelta = new Vector2(680f, -80f);
-
-        Image bg = card.gameObject.AddComponent<Image>();
-        bg.color = new Color(0.08f, 0.09f, 0.12f, 0.96f);
-
-        VerticalLayoutGroup v = card.gameObject.AddComponent<VerticalLayoutGroup>();
-        v.padding = new RectOffset(24, 24, 20, 20);
-        v.spacing = 12f;
-        v.childAlignment = TextAnchor.UpperCenter;
-        v.childControlWidth = true;
-        v.childControlHeight = true;
-        v.childForceExpandWidth = true;
-        v.childForceExpandHeight = false;
-        return card;
-    }
-
-    private void BuildLoginUI(Transform parent)
-    {
-        RectTransform card = CreateCard(parent);
-
-        AddText(card, "LLGame 登录", 34, 60f);
-        loginStatusText = AddText(card, "连接状态: 未连接", 22, 34f);
-        loginErrorText = AddText(card, "", 20, 0f);
-        loginErrorText.color = new Color(1f, 0.5f, 0.5f);
-
-        AddText(card, "--- 账号 ---", 26, 34f);
-        AddInputRow(card, "用户名", false, out userInput);
-        AddInputRow(card, "密码", true, out passInput);
-
-        RectTransform row = AddRow(card, 60f);
-        AddButton(row, "注册", OnRegisterClick);
-        AddButton(row, "账号登录", OnLoginClick);
-
-        AddText(card, "没有账号？填好用户名和密码后点「注册」", 18, 40f);
-    }
-
-    private void BuildChatUI(Transform parent)
-    {
-        RectTransform card = CreateCard(parent);
-
-        statusText = AddText(card, "状态: 未连接", 24, 34f);
-        chatUserText = AddText(card, "玩家: ", 22, 30f);
-        heartbeatText = AddText(card, "心跳: 等待中", 22, 30f);
-
-        AddText(card, "--- 消息 ---", 26, 34f);
-        chatScroll = AddChatScroll(card, 440f);
-
-        RectTransform inputRow = AddRow(card, 64f);
-        chatInput = AddInput(inputRow, "输入消息", false);
-        AddButton(inputRow, "发送", OnSendClick, 140f);
-
-        RectTransform actionRow = AddRow(card, 60f);
-        AddButton(actionRow, "发送移动坐标 (10,20)", OnMoveClick);
-        AddButton(actionRow, "Ping", OnPingClick, 160f);
-    }
-
-    private static RectTransform CreateRect(string name, Transform parent)
-    {
-        GameObject go = new GameObject(name, typeof(RectTransform));
-        go.transform.SetParent(parent, false);
-        return (RectTransform)go.transform;
-    }
-
-    private static void Stretch(RectTransform rt)
-    {
-        rt.anchorMin = Vector2.zero;
-        rt.anchorMax = Vector2.one;
-        rt.offsetMin = Vector2.zero;
-        rt.offsetMax = Vector2.zero;
-    }
-
-    private Text AddText(Transform parent, string content, int size, float height)
-    {
-        RectTransform rt = CreateRect("Text", parent);
-        LayoutElement le = rt.gameObject.AddComponent<LayoutElement>();
-        // height <= 0 时不覆盖 Text 自身的 preferredHeight（聊天内容要能撑开 ScrollRect）
-        if (height > 0f) le.preferredHeight = height;
-
-        Text t = rt.gameObject.AddComponent<Text>();
-        t.font = font;
-        t.fontSize = size;
-        t.text = content;
-        t.color = Color.white;
-        t.alignment = TextAnchor.MiddleLeft;
-        t.horizontalOverflow = HorizontalWrapMode.Wrap;
-        t.verticalOverflow = VerticalWrapMode.Overflow;
-        t.raycastTarget = false;
-        return t;
-    }
-
-    private static RectTransform AddRow(Transform parent, float height)
-    {
-        RectTransform rt = CreateRect("Row", parent);
-        LayoutElement le = rt.gameObject.AddComponent<LayoutElement>();
-        le.preferredHeight = height;
-
-        HorizontalLayoutGroup h = rt.gameObject.AddComponent<HorizontalLayoutGroup>();
-        h.spacing = 12f;
-        h.childAlignment = TextAnchor.MiddleCenter;
-        h.childControlWidth = true;
-        h.childControlHeight = true;
-        h.childForceExpandWidth = true;
-        h.childForceExpandHeight = true;
-        return rt;
-    }
-
-    private void AddInputRow(Transform parent, string label, bool password,
-                             out InputField field)
-    {
-        RectTransform row = AddRow(parent, 60f);
-        Text lab = AddText(row, label, 24, 60f);
-        LayoutElement labLe = lab.GetComponent<LayoutElement>();
-        labLe.preferredWidth = 110f;
-        labLe.flexibleWidth = 0f;
-        field = AddInput(row, password ? "输入密码" : "输入用户名", password);
-    }
-
-    private InputField AddInput(Transform parent, string placeholder, bool password)
-    {
-        RectTransform rt = CreateRect("InputField", parent);
-        LayoutElement le = rt.gameObject.AddComponent<LayoutElement>();
-        le.preferredHeight = 56f;
-        le.flexibleWidth = 1f;
-
-        Image bg = rt.gameObject.AddComponent<Image>();
-        bg.color = new Color(1f, 1f, 1f, 0.14f);
-
-        InputField field = rt.gameObject.AddComponent<InputField>();
-        field.lineType = InputField.LineType.SingleLine;
-        field.contentType = password
-            ? InputField.ContentType.Password
-            : InputField.ContentType.Standard;
-
-        Text text = AddText(rt, "", 24, 0f);
-        Stretch(text.rectTransform);
-        text.rectTransform.offsetMin = new Vector2(12f, 4f);
-        text.rectTransform.offsetMax = new Vector2(-12f, -4f);
-        text.alignment = TextAnchor.MiddleLeft;
-        text.supportRichText = false;
-        field.textComponent = text;
-
-        Text ph = AddText(rt, placeholder, 22, 0f);
-        Stretch(ph.rectTransform);
-        ph.rectTransform.offsetMin = new Vector2(12f, 4f);
-        ph.rectTransform.offsetMax = new Vector2(-12f, -4f);
-        ph.color = new Color(1f, 1f, 1f, 0.45f);
-        field.placeholder = ph;
-
-        return field;
-    }
-
-    private Button AddButton(Transform parent, string label,
-                             UnityEngine.Events.UnityAction action,
-                             float preferredWidth = -1f)
-    {
-        RectTransform rt = CreateRect("Button", parent);
-        LayoutElement le = rt.gameObject.AddComponent<LayoutElement>();
-        le.preferredHeight = 56f;
-        if (preferredWidth > 0f)
-        {
-            le.preferredWidth = preferredWidth;
-            le.flexibleWidth = 0f;
-        }
-        else
-        {
-            le.flexibleWidth = 1f;
-        }
-
-        Image bg = rt.gameObject.AddComponent<Image>();
-        bg.color = new Color(0.20f, 0.45f, 0.85f, 0.95f);
-
-        Button btn = rt.gameObject.AddComponent<Button>();
-        btn.targetGraphic = bg;
-        btn.onClick.AddListener(action);
-
-        Text t = AddText(rt, label, 24, 0f);
-        Stretch(t.rectTransform);
-        t.alignment = TextAnchor.MiddleCenter;
-        return btn;
-    }
-
-    private ScrollRect AddChatScroll(Transform parent, float height)
-    {
-        RectTransform rt = CreateRect("ChatScroll", parent);
-        LayoutElement le = rt.gameObject.AddComponent<LayoutElement>();
-        le.preferredHeight = height;
-        le.flexibleHeight = 1f;  // 面板高度变化时，聊天区吸收多余/不足的高度
-
-        Image bg = rt.gameObject.AddComponent<Image>();
-        bg.color = new Color(0f, 0f, 0f, 0.35f);
-
-        ScrollRect sr = rt.gameObject.AddComponent<ScrollRect>();
-        sr.horizontal = false;
-        sr.vertical = true;
-        sr.movementType = ScrollRect.MovementType.Clamped;
-
-        RectTransform viewport = CreateRect("Viewport", rt);
-        Stretch(viewport);
-        viewport.offsetMin = new Vector2(8f, 8f);
-        viewport.offsetMax = new Vector2(-8f, -8f);
-        Image maskImg = viewport.gameObject.AddComponent<Image>();
-        maskImg.color = new Color(1f, 1f, 1f, 0.01f);
-        Mask mask = viewport.gameObject.AddComponent<Mask>();
-        mask.showMaskGraphic = false;
-        sr.viewport = viewport;
-
-        RectTransform content = CreateRect("Content", viewport);
-        content.anchorMin = new Vector2(0f, 1f);
-        content.anchorMax = new Vector2(1f, 1f);
-        content.pivot = new Vector2(0.5f, 1f);
-        content.anchoredPosition = Vector2.zero;
-        content.sizeDelta = Vector2.zero;
-
-        VerticalLayoutGroup vl = content.gameObject.AddComponent<VerticalLayoutGroup>();
-        vl.padding = new RectOffset(4, 4, 4, 4);
-        vl.spacing = 4f;
-        vl.childControlWidth = true;
-        vl.childControlHeight = true;
-        vl.childForceExpandWidth = true;
-        vl.childForceExpandHeight = false;
-
-        ContentSizeFitter fitter = content.gameObject.AddComponent<ContentSizeFitter>();
-        fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
-        sr.content = content;
-
-        chatText = AddText(content, "", 22, 0f);
-        chatText.alignment = TextAnchor.UpperLeft;
-        return sr;
-    }
-
-    private static void EnsureEventSystem()
-    {
-        if (UnityEngine.Object.FindObjectOfType<EventSystem>() != null) return;
-        GameObject go = new GameObject("EventSystem");
-        go.AddComponent<EventSystem>();
-#if ENABLE_INPUT_SYSTEM && PACKAGE_INPUTSYSTEM
-        go.AddComponent<UnityEngine.InputSystem.UI.InputSystemUIInputModule>();
-#else
-        go.AddComponent<StandaloneInputModule>();
-#endif
-    }
-
-    private static Font PickFont()
-    {
-        // 中文字体优先，否则内置 Arial 会显示方块
-        string[] names = { "Microsoft YaHei", "SimHei", "Noto Sans CJK SC",
-                           "PingFang SC", "Arial" };
-        Font f = Font.CreateDynamicFontFromOSFont(names, 24);
-        return f != null ? f : Resources.GetBuiltinResource<Font>("Arial.ttf");
     }
 
     // ---------------------------------------------------------------- UI 事件
