@@ -1,0 +1,9 @@
+{
+  "C_Cpp.default.cppStandard": "c++14",
+  "C_Cpp.default.includePath": [
+    "${workspaceFolder}/server/include"
+  ],
+  "files.exclude": {
+    "**/server/build/**": true
+  }
+}

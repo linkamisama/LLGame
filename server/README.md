@@ -6,11 +6,9 @@
 ## 目录结构
 
 ```
-client/                     # 客户端代码
+client/                     # 客户端代码 (仅 Unity)
 ├── GameClient.cs           # Unity C# 客户端 (挂到 GameObject 上)
-├── client.py               # Python 命令行测试客户端
-├── verify.py               # 自动双客户端验证脚本
-└── README.md               # 客户端说明
+└── README.md               # 客户端说明与联机验证步骤
 
 server/                     # 服务端代码
 ├── CMakeLists.txt
@@ -72,44 +70,43 @@ uid|用户名|salt_hex|sha256_hex
 
 > **安全提醒**：自带 SHA-256 + 盐仅用于本地示例，能防明文泄露和彩虹表，但**抗暴力破解能力有限**。正式上线请改为 argon2id / bcrypt / scrypt，并把密码传输放到 TLS 之后。
 
-### 客户端怎么用
+### 客户端怎么用（Unity）
 
-Python：
+Inspector 里取消 `autoGuestLogin`，在账号区填用户名/密码，点「注册」或「账号登录」；保持勾选则连接后自动游客登录。
 
-```bash
-# 游客登录（旧行为）
-python client.py 127.0.0.1 9000 Alice
+### 联机验证（不用 Python）
 
-# 注册（未给密码时交互式输入，不进命令行历史）
-python client.py 127.0.0.1 9000 alice register
-# 账号登录
-python client.py 127.0.0.1 9000 alice login
-```
+需要两个客户端同时在线：Editor 跑一个，再 Build 出一个 Windows exe 用另一个账号跑；或两个工程副本各开一个 Editor。
 
-Unity：Inspector 里取消 `autoGuestLogin`，在账号区填用户名/密码，点「注册」或「账号登录」。
-
-### 自动验证
-
-```bash
-python verify.py 127.0.0.1 9000
-```
-
-除原有的登录/广播/PING 检查外，还会自动注册一个时间戳账号、换连接登录、并验证错误密码和重复用户名都被拒绝。
+- 任意一端发聊天，另一端日志区应出现 `对方名字|内容`；
+- 服务端 `journalctl -u llgame -f` 应能看到 `login: xxx` 记录；
+- 具体步骤见 `client/README.md`。
 
 ## 一、本地编译运行
 
-### Windows（MSVC 或 MinGW）
+### Windows（推荐：MinGW-w64 + VSCode）
 
-```bash
-# MinGW-w64
-mkdir build && cd build
-cmake -G "MinGW Makefiles" ..
-mingw32-make
-./game_server.exe 9000
-```
+本机已安装 MinGW-w64 GCC 16.2.0（WinLibs 发行版，自带 cmake / make / gdb），工具链在
+`%LOCALAPPDATA%\LLGameToolchain\mingw64\bin`，并已加入用户 PATH（重启终端/VSCode 后生效）。
+
+最省事的方式：在仓库根目录双击 `build.bat`，或在 VSCode 里按 **Ctrl+Shift+B**
+（需先安装 C/C++ 扩展），即可配置并编译出 `server/build/game_server.exe`。
+
+命令行等价操作：
 
 ```powershell
-# Visual Studio Developer Prompt
+cmake -S server -B server/build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Debug
+cmake --build server/build -j 4
+$env:PATH = "$env:LOCALAPPDATA\LLGameToolchain\mingw64\bin;$env:PATH"
+.\server\build\game_server.exe 9000
+```
+
+> 直接运行 exe 需要 MinGW 的运行库 DLL；`build.bat` 已自动把工具链 bin 加入 PATH。
+> 若在其他终端直接运行 exe，先执行上面那行 `$env:PATH = ...`。
+
+也可以用 MSVC（Visual Studio Developer Prompt）：
+
+```powershell
 mkdir build; cd build
 cmake ..
 cmake --build . --config Release
@@ -127,14 +124,12 @@ cmake .. && make -j2
 
 ### 冒烟测试
 
-另开终端（在仓库根目录执行，客户端代码统一放在 `client/`）：
+用两个 Unity 客户端（Editor + Build 出的 exe）连 `127.0.0.1:9000`，分别用不同昵称/账号登录：
 
-```bash
-python client/client.py 127.0.0.1 9000 Alice
-# 再开一个: python client/client.py 127.0.0.1 9000 Bob
-```
+- 一端点「发送」，另一端日志区出现 `S2C_CHAT` 记录；
+- 点 Ping，日志区出现 `PONG`；点「发送移动坐标」，另一端出现 `S2C_MOVE`。
 
-看到 `login`、`chat`、`move`、`PONG` 收发正常，说明粘包拆包和广播都通了。
+说明粘包拆包、消息分发和广播都通了。具体见 `client/README.md`。
 
 ### Unity 接入
 
@@ -194,7 +189,7 @@ sudo bash deploy.sh 9000
 systemctl status llgame          # 查看状态
 journalctl -u llgame -f          # 看日志
 systemctl restart llgame         # 重启
-python3 ../client/client.py <公网IP> 9000 Player1   # 冒烟测试 (在 server/ 目录下执行)
+# 冒烟测试: 用两个 Unity 客户端填公网 IP + 9000, 详见 client/README.md
 ```
 
 ### 手动部署（不用脚本）

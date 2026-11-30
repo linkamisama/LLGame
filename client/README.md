@@ -1,14 +1,12 @@
-# LLGame 客户端 (Client)
+# LLGame 客户端 (Unity C#)
 
-客户端代码集中放在本目录，与服务端 `server/` 分离。
+客户端只保留 Unity C# 实现，Python 测试客户端已移除。
 
 ## 文件
 
 | 文件 | 用途 |
 |---|---|
 | `GameClient.cs` | Unity C# 客户端，挂到 GameObject 上即可连接服务器 |
-| `client.py` | Python 命令行测试客户端，用于快速冒烟测试 |
-| `verify.py` | 自动验证脚本，检查登录/聊天/广播/PING + 账号注册登录全链路 |
 
 ## Unity 接入（`GameClient.cs`）
 
@@ -20,34 +18,19 @@
 6. 提示：Inspector 里 `autoGuestLogin` 为 true 时连接后会自动游客登录；要用账号系统请取消勾选。
 7. 也可订阅 `OnRegisterResult` / `OnAccountLoginResult` / `OnChat` / `OnMove` / `OnPlayerList` / `OnNotice` 等事件驱动游戏对象。
 
-## Python 冒烟测试（`client.py`）
+## 联机验证（不用 Python）
 
-```bash
-# 连接本地服务器
-python client.py 127.0.0.1 9000 Alice
+要验证广播是否通，需要**两个客户端同时在线**。Unity 工程同一时间只能开一个 Editor，推荐两种方式：
 
-# 连接云服务器
-python client.py 106.52.75.214 9000 Alice
-```
+- **方式 A（推荐）**：Editor 里运行一个客户端，再 `File > Build Settings > Build` 出一个 Windows exe，用不同账号/昵称运行它。
+- **方式 B**：把工程复制一份，用两个 Unity Editor 分别打开运行。
 
-开两个终端用不同昵称连接，一端发言另一端应能收到 `S2C_CHAT` 广播。
+验证步骤：
 
-账号注册 / 登录（密码不写进命令行历史）：
-
-```bash
-python client.py 106.52.75.214 9000 alice register   # 提示输入密码
-python client.py 106.52.75.214 9000 alice login      # 提示输入密码
-```
-
-## 自动验证（`verify.py`）
-
-模拟两个玩家登录、发言、Ping，打印每项检查结果：
-
-```bash
-python verify.py 106.52.75.214 9000
-```
-
-看到全部「OK」说明整条链路（登录响应、玩家列表、加入通知、聊天广播、PONG）正常。
+1. 两端都填同一个 `host` / `port`，用**不同**的用户名注册或登录。
+2. 任意一端发一条聊天，另一端的滚动日志区应出现 `S2C_CHAT` 记录（格式 `对方名字|内容`）。
+3. 服务端日志也能佐证：Linux 上 `journalctl -u llgame -f`，应能看到 `login: xxx` 等记录。
+4. 若一端收不到，先确认两端确实登录成功（日志区有登录响应），再检查云服务器防火墙是否放行 TCP 9000。
 
 ## 协议
 
@@ -57,4 +40,4 @@ python verify.py 106.52.75.214 9000
 [4 字节长度(小端, 含头)] [2 字节 cmd(小端)] [UTF-8 body]
 ```
 
-消息号定义见 `server/include/packet.h`。三端（C++ / Python / C#）消息号必须保持一致。
+消息号定义见 `server/include/packet.h`。C++ 服务端与 C# 客户端的消息号必须保持一致。

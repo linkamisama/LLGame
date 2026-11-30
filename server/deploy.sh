@@ -14,24 +14,13 @@ apt-get install -y build-essential cmake git
 
 echo "==> [2/5] 同步代码到 $DEST"
 SRC_REAL="$(cd "$SRC" && pwd)"
-CLIENT_SRC="$SRC/../client"
 if [ "$SRC_REAL" = "$DEST" ]; then
     echo "    源码已在 $DEST，跳过复制"
 else
-    mkdir -p "$DEST/include" "$DEST/src" "$DEST/tests"
+    mkdir -p "$DEST/include" "$DEST/src"
     cp -f "$SRC"/CMakeLists.txt "$DEST/"
     cp -f "$SRC"/include/*.h "$DEST/include/"
     cp -f "$SRC"/src/*.cpp "$DEST/src/"
-    # 客户端代码在仓库根 client/ 目录, 复制到服务器仅供冒烟测试用
-    if [ -f "$CLIENT_SRC/client.py" ]; then
-        cp -f "$CLIENT_SRC/client.py" "$DEST/tests/"
-    fi
-    if [ -f "$CLIENT_SRC/GameClient.cs" ]; then
-        cp -f "$CLIENT_SRC/GameClient.cs" "$DEST/tests/"
-    fi
-    if [ -f "$CLIENT_SRC/verify.py" ]; then
-        cp -f "$CLIENT_SRC/verify.py" "$DEST/tests/"
-    fi
 fi
 
 echo "==> [3/5] 编译（Release）"
@@ -67,6 +56,6 @@ systemctl --no-pager status llgame || true
 echo
 echo "部署完成。请在腾讯云控制台 防火墙 放行 TCP $PORT"
 echo "Unity 客户端填写: 公网IP + 端口 $PORT"
-echo "本地冒烟测试: python3 $DEST/tests/client.py <公网IP> $PORT Player1"
+echo "验证: 两个 Unity 客户端填公网IP + 端口 $PORT (见 client/README.md)"
 echo "账号数据存于 $DEST/accounts.txt (服务以 root 运行, 目录可写)"
 echo "注意: 更新代码时勿删除 accounts.txt, 否则账号丢失"
