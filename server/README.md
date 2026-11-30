@@ -6,24 +6,26 @@
 ## 目录结构
 
 ```
-server/
+client/                     # 客户端代码
+├── GameClient.cs           # Unity C# 客户端 (挂到 GameObject 上)
+├── client.py               # Python 命令行测试客户端
+└── verify.py               # 自动双客户端验证脚本
+
+server/                     # 服务端代码
 ├── CMakeLists.txt
-├── deploy.sh      # 云服务器一键部署脚本 (装依赖+编译+systemd)
+├── deploy.sh               # 云服务器一键部署脚本 (装依赖+编译+systemd)
 ├── include/
-│   ├── common.h        # 跨平台 socket 封装 (Windows Winsock / Linux POSIX)
-│   ├── packet.h        # 帧协议编解码 + 粘包拆包
-│   ├── session.h       # 连接会话
-│   ├── dispatcher.h    # cmd -> handler 分发
-│   ├── tcp_server.h    # 网络层
-│   ├── storage.h       # 存储接口 + 内存实现
-│   └── game_logic.h    # 游戏逻辑
-├── src/
-│   ├── main.cpp
-│   ├── tcp_server.cpp
-│   └── game_logic.cpp
-└── tests/
-    ├── client.py       # Python 冒烟测试客户端
-    └── GameClient.cs   # Unity C# 客户端 (挂到 GameObject 上)
+│   ├── common.h            # 跨平台 socket 封装 (Windows Winsock / Linux POSIX)
+│   ├── packet.h            # 帧协议编解码 + 粘包拆包
+│   ├── session.h           # 连接会话
+│   ├── dispatcher.h        # cmd -> handler 分发
+│   ├── tcp_server.h        # 网络层
+│   ├── storage.h           # 存储接口 + 内存实现
+│   └── game_logic.h        # 游戏逻辑
+└── src/
+    ├── main.cpp
+    ├── tcp_server.cpp
+    └── game_logic.cpp
 ```
 
 ## 帧协议
@@ -77,25 +79,25 @@ cmake .. && make -j2
 
 ### 冒烟测试
 
-另开终端：
+另开终端（在仓库根目录执行，客户端代码统一放在 `client/`）：
 
 ```bash
-python tests/client.py 127.0.0.1 9000 Alice
-# 再开一个: python tests/client.py 127.0.0.1 9000 Bob
+python client/client.py 127.0.0.1 9000 Alice
+# 再开一个: python client/client.py 127.0.0.1 9000 Bob
 ```
 
 看到 `login`、`chat`、`move`、`PONG` 收发正常，说明粘包拆包和广播都通了。
 
 ### Unity 接入
 
-1. 把 `tests/GameClient.cs` 拖进 Unity 工程的 `Assets/Scripts/`。
+1. 把 `client/GameClient.cs` 拖进 Unity 工程的 `Assets/Scripts/`。
 2. 新建空 GameObject，挂上 `GameClient` 组件，填 `host`（本机 `127.0.0.1`，云服务器填公网 IP）和 `port`。
 3. 运行场景，用 OnGUI 按钮测试发包；订阅 `OnChat`、`OnMove` 等事件驱动游戏对象。
 4. 真机连云服务器时，记得在云厂商控制台的安全组放行对应端口。
 
 ## 二、上传到 GitHub
 
-已推送到 `https://github.com/linkamisama/LLGame` 的 `server/` 目录。
+已推送到 `https://github.com/linkamisama/LLGame`，客户端在 `client/`、服务端在 `server/`。
 
 后续更新：
 
@@ -144,7 +146,7 @@ sudo bash deploy.sh 9000
 systemctl status llgame          # 查看状态
 journalctl -u llgame -f          # 看日志
 systemctl restart llgame         # 重启
-python3 tests/client.py <公网IP> 9000 Player1   # 冒烟测试
+python3 ../client/client.py <公网IP> 9000 Player1   # 冒烟测试 (在 server/ 目录下执行)
 ```
 
 ### 手动部署（不用脚本）

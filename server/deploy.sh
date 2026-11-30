@@ -14,6 +14,7 @@ apt-get install -y build-essential cmake git
 
 echo "==> [2/5] 同步代码到 $DEST"
 SRC_REAL="$(cd "$SRC" && pwd)"
+CLIENT_SRC="$SRC/../client"
 if [ "$SRC_REAL" = "$DEST" ]; then
     echo "    源码已在 $DEST，跳过复制"
 else
@@ -21,11 +22,15 @@ else
     cp -f "$SRC"/CMakeLists.txt "$DEST/"
     cp -f "$SRC"/include/*.h "$DEST/include/"
     cp -f "$SRC"/src/*.cpp "$DEST/src/"
-    if [ -f "$SRC/tests/client.py" ]; then
-        cp -f "$SRC/tests/client.py" "$DEST/tests/"
+    # 客户端代码在仓库根 client/ 目录, 复制到服务器仅供冒烟测试用
+    if [ -f "$CLIENT_SRC/client.py" ]; then
+        cp -f "$CLIENT_SRC/client.py" "$DEST/tests/"
     fi
-    if [ -f "$SRC/tests/GameClient.cs" ]; then
-        cp -f "$SRC/tests/GameClient.cs" "$DEST/tests/"
+    if [ -f "$CLIENT_SRC/GameClient.cs" ]; then
+        cp -f "$CLIENT_SRC/GameClient.cs" "$DEST/tests/"
+    fi
+    if [ -f "$CLIENT_SRC/verify.py" ]; then
+        cp -f "$CLIENT_SRC/verify.py" "$DEST/tests/"
     fi
 fi
 
