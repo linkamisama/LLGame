@@ -17,9 +17,10 @@
 5. 面板内容：用户名 / 密码输入 →「注册」「账号登录」；聊天输入 + 发送；移动坐标；Ping；上方显示连接状态和心跳，下方是滚动消息日志。**没有游客功能**。
 6. `Start()` 会自动连接。心跳默认每 15 秒一次 Ping，服务端 60 秒无收包会踢人，`heartbeatIntervalSeconds` 可调。
 
-## 屏幕适配
+## 屏幕适配（等宽）
 
-- `CanvasScaler.ScaleWithScreenSize`：参考分辨率 `720×1280`，宽高权重 0.5，横竖屏 / 桌面统一缩放。
+- `CanvasScaler.ScaleWithScreenSize` + `matchWidthOrHeight = 0`：**按宽度匹配**，画布逻辑宽度恒等于参考宽 `720`，分辨率 / 宽高比怎么变，控件宽度都不变；高度随屏幕比例伸缩。
+- 面板宽度固定 680 逻辑像素，高度按安全区自动拉伸；聊天区设 `flexibleHeight = 1` 吸收高度变化，横竖屏都不会挤出面板。
 - 根节点按 `Screen.safeArea` 改 anchor，自动避开刘海和状态栏。
 - 按钮 / 输入框高度按参考分辨率写死，由 Canvas 统一缩放；改版式只动 `BuildUI()` 里的尺寸。
 

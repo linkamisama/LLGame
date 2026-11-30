@@ -361,7 +361,9 @@ public class GameClient : MonoBehaviour
         CanvasScaler scaler = canvasGo.AddComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
         scaler.referenceResolution = referenceResolution;
-        scaler.matchWidthOrHeight = 0.5f;
+        // 0 = 完全按宽度匹配：无论分辨率/宽高比怎么变，画布逻辑宽度恒等于 referenceResolution.x，
+        // 控件宽度保持不变；高度随屏幕比例变化，由下面的自适应面板吸收。
+        scaler.matchWidthOrHeight = 0f;
         canvasGo.AddComponent<GraphicRaycaster>();
         EnsureEventSystem();
 
@@ -372,10 +374,14 @@ public class GameClient : MonoBehaviour
         safeBg.color = new Color(0f, 0f, 0f, 0.35f);
         safeBg.raycastTarget = false;
 
+        // 面板宽度固定 680（等宽），高度随安全区拉伸：x 方向锚点相同 => 宽度由 sizeDelta.x 决定；
+        // y 方向 0..1 拉伸 => 高度 = 安全区高度 + sizeDelta.y（这里上下各留 40）。
         RectTransform panel = CreateRect("Panel", safeRoot);
-        panel.anchorMin = panel.anchorMax = new Vector2(0.5f, 0.5f);
+        panel.anchorMin = new Vector2(0.5f, 0f);
+        panel.anchorMax = new Vector2(0.5f, 1f);
         panel.pivot = new Vector2(0.5f, 0.5f);
-        panel.sizeDelta = new Vector2(680f, 1160f);
+        panel.anchoredPosition = Vector2.zero;
+        panel.sizeDelta = new Vector2(680f, -80f);
         Image panelBg = panel.gameObject.AddComponent<Image>();
         panelBg.color = new Color(0.08f, 0.09f, 0.12f, 0.96f);
 
@@ -541,6 +547,7 @@ public class GameClient : MonoBehaviour
         RectTransform rt = CreateRect("ChatScroll", parent);
         LayoutElement le = rt.gameObject.AddComponent<LayoutElement>();
         le.preferredHeight = height;
+        le.flexibleHeight = 1f;  // 面板高度变化时，聊天区吸收多余/不足的高度
 
         Image bg = rt.gameObject.AddComponent<Image>();
         bg.color = new Color(0f, 0f, 0f, 0.35f);
