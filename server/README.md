@@ -8,6 +8,7 @@
 ```
 server/
 ├── CMakeLists.txt
+├── deploy.sh      # 云服务器一键部署脚本 (装依赖+编译+systemd)
 ├── include/
 │   ├── common.h        # 跨平台 socket 封装 (Windows Winsock / Linux POSIX)
 │   ├── packet.h        # 帧协议编解码 + 粘包拆包
@@ -117,35 +118,52 @@ git add . && git commit -m "update xxx" && git push
 低价多为「新人首单」，续费可能恢复原价，优先选标注**续费同价**的套餐；轻量超流量按量计费（腾讯约 0.8 元/GB）。
 玩家在国内选内地节点（北京/上海/广州）；免备案需求才选香港/新加坡。
 
-### 部署步骤
+### 一键部署（推荐）
+
+SSH 登录后依次执行：
 
 ```bash
-# 1. SSH 登录
+# 1. 登录服务器
 ssh root@<公网IP>
 
-# 2. 装工具链
-sudo apt update && sudo apt install -y g++ cmake make git
-
-# 3. 拉代码
+# 2. 装 git 并拉代码（Ubuntu 24.04 默认可能没有 git）
+apt update && apt install -y git
 git clone https://github.com/linkamisama/LLGame.git
 cd LLGame/server
 
-# 4. 编译
-mkdir -p build && cd build && cmake .. && make -j2
-
-# 5. 云控制台安全组放行 TCP 9000（系统内如开了 ufw: sudo ufw allow 9000/tcp）
-
-# 6. 前台试跑
-./game_server 9000
+# 3. 一键部署：装依赖 + 编译 + 注册 systemd 服务
+sudo bash deploy.sh 9000
 ```
 
-确认 Unity 客户端用公网 IP 能连上后，用 systemd 守护（避免断开 SSH 就退出）：
+脚本会把编译产物放到 `/opt/LLGame/build/`，并创建开机自启的 `llgame` 服务。
+**最后仍需去腾讯云控制台 → 轻量服务器 → 防火墙 → 添加规则 TCP 9000**（系统内 ufw 另外放行：`sudo ufw allow 9000/tcp`）。
+
+常用运维命令：
 
 ```bash
-sudo tee /etc/systemd/system/gameserver.service > /dev/null <<'EOF'
+systemctl status llgame          # 查看状态
+journalctl -u llgame -f          # 看日志
+systemctl restart llgame         # 重启
+python3 tests/client.py <公网IP> 9000 Player1   # 冒烟测试
+```
+
+### 手动部署（不用脚本）
+
+```bash
+sudo apt update && sudo apt install -y g++ cmake make git
+git clone https://github.com/linkamisama/LLGame.git
+cd LLGame/server
+cmake -S . -B build && cmake --build build -j2
+./build/game_server 9000
+```
+
+确认能连上后，用 systemd 守护（避免断开 SSH 就退出）：
+
+```bash
+sudo tee /etc/systemd/system/llgame.service > /dev/null <<'EOF'
 [Unit]
-Description=Game Server
-After=network.target
+Description=LLGame TCP Server
+After=network-online.target
 
 [Service]
 WorkingDirectory=/root/LLGame/server/build
@@ -158,9 +176,8 @@ WantedBy=multi-user.target
 EOF
 
 sudo systemctl daemon-reload
-sudo systemctl enable --now gameserver
-sudo systemctl status gameserver
-journalctl -u gameserver -f
+sudo systemctl enable --now llgame
+journalctl -u llgame -f
 ```
 
 ### 快速上传代码到服务器
