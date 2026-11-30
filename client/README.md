@@ -4,11 +4,18 @@
 
 ## 文件
 
-| 文件 | 用途 |
+| 路径 | 用途 |
 |---|---|
-| `GameClient.cs` | 网络通信 + prefab 控件绑定，挂到 GameObject 上，拖入 UI prefab 即可 |
+| `GameClient.cs` | 网络通信 + prefab 控件绑定（单文件版，供直接引用） |
+| `LLClient/` | **完整 Unity 工程**（Assets / ProjectSettings / Packages），可直接用 Unity 打开；含做好的 prefab、场景、字体、编辑器脚本和透明窗口脚本 |
 
-## 快速接入
+`LLClient/` 是从本地 Unity 工程同步来的完整源码，`Library/`、`Build/`、`Logs/`、`UserSettings/` 等生成物已在 `.gitignore` 排除。
+
+## 快速接入（直接用完整工程）
+
+用 Unity 打开 `client/LLClient/` 即可，场景 `Assets/Scenes/SampleScene.unity` 里已挂好 `GameClient` 并绑定 `LLGameUI.prefab`。菜单 `LLGame > Build UI Prefabs` 可重新生成三个 prefab。
+
+## 快速接入（只引用脚本）
 
 1. 把 `GameClient.cs` 拖进工程 `Assets/Scripts/`。
 2. 按下面的层级在 Unity 里搭好 UI，做成 prefab（例如 `Assets/Prefabs/LLGameUI.prefab`）。

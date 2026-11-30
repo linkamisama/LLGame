@@ -1,1 +1,14 @@
 llgame-server.tar.gz
+
+# ---- Unity 生成物（不提交）----
+client/LLClient/Library/
+client/LLClient/Temp/
+client/LLClient/Obj/
+client/LLClient/Build/
+client/LLClient/Builds/
+client/LLClient/Logs/
+client/LLClient/UserSettings/
+client/LLClient/MemoryCaptures/
+client/LLClient/*.csproj
+client/LLClient/*.sln
+client/LLClient/.vs/

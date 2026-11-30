@@ -1,0 +1,273 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
+
+/// <summary>
+/// Windows 独立包：无边框透明窗口，空白处点击穿透到桌面。
+/// 依赖 Player Settings：关闭 DXGI Flip Model、开启 Preserve Framebuffer Alpha、窗口模式为 Windowed。
+/// 编辑器里不改窗口，避免影响正常预览。
+/// </summary>
+public class TransparentWindow : MonoBehaviour
+{
+    [Tooltip("窗口保持在其他程序之上")]
+    public bool alwaysOnTop = true;
+
+    [Tooltip("没有点到界面时，鼠标事件交给桌面")]
+    public bool clickThroughEmpty = true;
+
+    const int GWL_STYLE = -16;
+    const int GWL_EXSTYLE = -20;
+    const int WS_CAPTION = 0x00C00000;
+    const int WS_THICKFRAME = 0x00040000;
+    const int WS_EX_TRANSPARENT = 0x00000020;
+    const uint SWP_NOSIZE = 0x0001;
+    const uint SWP_NOMOVE = 0x0002;
+    const uint SWP_FRAMECHANGED = 0x0020;
+    const uint SWP_SHOWWINDOW = 0x0040;
+
+    static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+    static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
+
+    IntPtr hwnd;
+    bool clickThrough;
+    bool panelsPrepared;
+    readonly List<RaycastResult> hits = new List<RaycastResult>();
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    static void Bootstrap()
+    {
+        if (!Application.isPlaying || Application.isEditor) return;
+        if (FindObjectOfType<TransparentWindow>() != null) return;
+        var go = new GameObject("TransparentWindow");
+        DontDestroyOnLoad(go);
+        go.AddComponent<TransparentWindow>();
+    }
+
+    void Start()
+    {
+#if !UNITY_EDITOR && UNITY_STANDALONE_WIN
+        ApplyWindow();
+        PrepareCameras();
+#else
+        enabled = false;
+#endif
+    }
+
+    void Update()
+    {
+#if !UNITY_EDITOR && UNITY_STANDALONE_WIN
+        if (hwnd == IntPtr.Zero)
+        {
+            ApplyWindow();
+            return;
+        }
+        PreparePanels();
+        if (clickThroughEmpty) UpdateClickThrough();
+#endif
+    }
+
+    void ApplyWindow()
+    {
+        hwnd = FindUnityWindow();
+        if (hwnd == IntPtr.Zero) return;
+
+        // 保留标题栏和粗边框，才能拖动、拉伸。尺寸用 Player Settings 里的小窗口。
+        long style = GetWindowLongPtr(hwnd, GWL_STYLE).ToInt64();
+        style |= WS_CAPTION | WS_THICKFRAME;
+        SetWindowLongPtr(hwnd, GWL_STYLE, new IntPtr(style));
+
+        var margins = new Margins { cxLeftWidth = -1, cxRightWidth = -1, cyTopHeight = -1, cyBottomHeight = -1 };
+        DwmExtendFrameIntoClientArea(hwnd, ref margins);
+
+        IntPtr z = alwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST;
+        SetWindowPos(hwnd, z, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+        PrepareCameras();
+    }
+
+    static void PrepareCameras()
+    {
+        var cameras = Camera.allCameras;
+        for (int i = 0; i < cameras.Length; i++)
+        {
+            cameras[i].clearFlags = CameraClearFlags.SolidColor;
+            cameras[i].backgroundColor = new Color(0f, 0f, 0f, 0f);
+        }
+    }
+
+    void PreparePanels()
+    {
+        if (panelsPrepared) return;
+        bool found = false;
+        var images = Resources.FindObjectsOfTypeAll<Image>();
+        for (int i = 0; i < images.Length; i++)
+        {
+            Image image = images[i];
+            if (!image.gameObject.scene.IsValid()) continue;
+            string name = image.gameObject.name;
+            if (name == "LoginPanel" || name == "ChatPanel")
+            {
+                Color c = image.color;
+                c.a = 0f;
+                image.color = c;
+                image.raycastTarget = false;
+                found = true;
+            }
+            else if (name == "Card" || name == "TopBar" || name == "ChatScroll")
+            {
+                image.raycastTarget = true;
+            }
+        }
+        if (found) panelsPrepared = true;
+    }
+
+    void UpdateClickThrough()
+    {
+        bool inside;
+        bool overUi = IsPointerOverUi(out inside);
+        // 在边框上时不要穿透，否则拖不动、拉不了大小
+        bool wantThrough = inside && !overUi;
+        if (wantThrough == clickThrough) return;
+        clickThrough = wantThrough;
+
+        long ex = GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
+        if (clickThrough) ex |= WS_EX_TRANSPARENT;
+        else ex &= ~WS_EX_TRANSPARENT;
+        SetWindowLongPtr(hwnd, GWL_EXSTYLE, new IntPtr(ex));
+
+        IntPtr z = alwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST;
+        SetWindowPos(hwnd, z, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+    }
+
+    bool IsPointerOverUi(out bool insideClient)
+    {
+        insideClient = false;
+        if (EventSystem.current == null) return false;
+        if (!GetCursorPos(out Point screen)) return false;
+        if (!ScreenToClient(hwnd, ref screen)) return false;
+        if (!GetClientRect(hwnd, out RectNative client)) return false;
+        if (client.right <= 0 || client.bottom <= 0) return false;
+        insideClient = screen.x >= 0 && screen.y >= 0 && screen.x < client.right && screen.y < client.bottom;
+
+        float x = screen.x * (Screen.width / (float)client.right);
+        float y = Screen.height - screen.y * (Screen.height / (float)client.bottom);
+        var data = new PointerEventData(EventSystem.current)
+        {
+            position = new Vector2(x, y)
+        };
+        hits.Clear();
+        EventSystem.current.RaycastAll(data, hits);
+        return hits.Count > 0;
+    }
+
+    static IntPtr FindUnityWindow()
+    {
+        enumFound = IntPtr.Zero;
+        enumPid = GetCurrentProcessId();
+        EnumWindows(EnumCallback, IntPtr.Zero);
+        return enumFound != IntPtr.Zero ? enumFound : GetActiveWindow();
+    }
+
+    static IntPtr enumFound;
+    static uint enumPid;
+    static readonly EnumWindowsProc EnumCallback = OnEnumWindow;
+
+    static bool OnEnumWindow(IntPtr hWnd, IntPtr lParam)
+    {
+        uint pid;
+        GetWindowThreadProcessId(hWnd, out pid);
+        if (pid != enumPid || !IsWindowVisible(hWnd)) return true;
+        var className = new StringBuilder(64);
+        GetClassName(hWnd, className, className.Capacity);
+        if (className.ToString() != "UnityWndClass") return true;
+        enumFound = hWnd;
+        return false;
+    }
+
+    static IntPtr GetWindowLongPtr(IntPtr hWnd, int index)
+    {
+        return IntPtr.Size == 8 ? GetWindowLongPtr64(hWnd, index) : GetWindowLong32(hWnd, index);
+    }
+
+    static IntPtr SetWindowLongPtr(IntPtr hWnd, int index, IntPtr value)
+    {
+        return IntPtr.Size == 8
+            ? SetWindowLongPtr64(hWnd, index, value)
+            : SetWindowLong32(hWnd, index, value);
+    }
+
+    delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Margins
+    {
+        public int cxLeftWidth;
+        public int cxRightWidth;
+        public int cyTopHeight;
+        public int cyBottomHeight;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Point
+    {
+        public int x;
+        public int y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct RectNative
+    {
+        public int left;
+        public int top;
+        public int right;
+        public int bottom;
+    }
+
+    [DllImport("user32.dll")]
+    static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+    [DllImport("user32.dll")]
+    static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+    [DllImport("kernel32.dll")]
+    static extern uint GetCurrentProcessId();
+
+    [DllImport("user32.dll")]
+    static extern IntPtr GetActiveWindow();
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW", SetLastError = true)]
+    static extern IntPtr GetWindowLong32(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
+    static extern IntPtr GetWindowLongPtr64(IntPtr hWnd, int nIndex);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongW", SetLastError = true)]
+    static extern IntPtr SetWindowLong32(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
+    static extern IntPtr SetWindowLongPtr64(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+    [DllImport("user32.dll")]
+    static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+
+    [DllImport("user32.dll")]
+    static extern bool GetCursorPos(out Point lpPoint);
+
+    [DllImport("user32.dll")]
+    static extern bool ScreenToClient(IntPtr hWnd, ref Point lpPoint);
+
+    [DllImport("user32.dll")]
+    static extern bool GetClientRect(IntPtr hWnd, out RectNative lpRect);
+
+    [DllImport("dwmapi.dll")]
+    static extern uint DwmExtendFrameIntoClientArea(IntPtr hWnd, ref Margins pMarInset);
+}
