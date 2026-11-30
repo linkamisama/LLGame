@@ -4,22 +4,30 @@ using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
 
 /// <summary>
-/// Unity C# 客户端, 对应 C++ 服务端的帧协议:
+/// Unity C# 客户端（UGUI 面板 + 网络层合一）。
+/// 对应 C++ 服务端的帧协议:
 /// [4 字节长度(小端, 含 6 字节头)] [2 字节 cmd(小端)] [UTF-8 body]
 ///
-/// 用法: 新建空 GameObject, 挂上本脚本, 填 host/port, 运行后按 GUI 按钮。
+/// 用法: 新建空 GameObject, 挂上本脚本即可。运行时自动创建 Canvas / 安全区 / 控件,
+/// 不需要手动摆 UI 或做 prefab。只有账号注册 / 账号登录, 没有游客功能。
 /// 网络收包在后台线程, 通过主线程队列派发, 避免 Unity API 跨线程报错。
 /// </summary>
+[DisallowMultipleComponent]
 public class GameClient : MonoBehaviour
 {
     [Header("服务器地址")]
     public string host = "106.52.75.214";
     public int port = 9000;
-    public string playerName = "UnityPlayer";
-    public bool autoGuestLogin = true;  // 连接后自动以游客身份登录（旧行为）
-    public bool showIMGUI = false;      // 默认关闭旧 IMGUI 面板，改用 UGUI
+
+    [Header("UGUI 外观")]
+    [Tooltip("留空则自动选系统中文字体")]
+    public Font uiFont;
+    public Vector2 referenceResolution = new Vector2(720f, 1280f);
+
     [Tooltip("自动心跳间隔（秒），需小于服务端 heartbeat 超时，默认服务端为 60 秒")]
     public float heartbeatIntervalSeconds = 15f;
 
@@ -53,6 +61,7 @@ public class GameClient : MonoBehaviour
     private readonly Queue<Action> mainThreadQueue = new Queue<Action>();
     private readonly object queueLock = new object();
 
+    // 对外事件（外部脚本可订阅，UI 自身在 Dispatch 里直接刷新）
     public event Action<string> OnLoginResult;
     public event Action<string> OnRegisterResult;
     public event Action<string> OnAccountLoginResult;
@@ -61,21 +70,33 @@ public class GameClient : MonoBehaviour
     public event Action<string> OnPlayerList;
     public event Action<string> OnNotice;
     public event Action<bool> OnConnectionChanged;
-    public event Action OnPong;  // UGUI 心跳状态用
+    public event Action OnPong;
 
-    private string chatInput = "";
     private string status = "未连接";
-    private readonly List<string> chatLog = new List<string>();
-    private const int MaxChatLog = 8;
-    private Vector2 chatScroll;
-
-    // 账号界面输入
-    private string accountUser = "";
-    private string accountPass = "";
-
-    // 自动心跳：服务端 60 秒无收包会踢人，这里每 15 秒发一次 Ping
     private float lastPingTime;
     private float lastPongTime = -1f;
+
+    // ---- UGUI 控件 ----
+    private Font font;
+    private RectTransform safeRoot;
+    private InputField userInput;
+    private InputField passInput;
+    private InputField chatInput;
+    private Text statusText;
+    private Text heartbeatText;
+    private Text chatText;
+    private ScrollRect chatScroll;
+    private readonly List<string> lines = new List<string>();
+    private const int MaxLines = 40;
+
+    /// <summary>供外部读取当前连接状态文本。</summary>
+    public string Status { get { return status; } }
+
+    void Awake()
+    {
+        font = uiFont != null ? uiFont : PickFont();
+        BuildUI();
+    }
 
     void Start()
     {
@@ -96,9 +117,11 @@ public class GameClient : MonoBehaviour
             recvThread = new Thread(RecvLoop) { IsBackground = true };
             recvThread.Start();
             SetStatus("已连接 " + host + ":" + port);
-            Enqueue(() => OnConnectionChanged?.Invoke(true));
-            if (autoGuestLogin)
-                Send(Cmd.C2S_LOGIN, playerName);
+            Enqueue(() =>
+            {
+                Append("[系统] 已连接");
+                OnConnectionChanged?.Invoke(true);
+            });
         }
         catch (Exception e)
         {
@@ -174,7 +197,11 @@ public class GameClient : MonoBehaviour
         finally
         {
             running = false;
-            Enqueue(() => OnConnectionChanged?.Invoke(false));
+            Enqueue(() =>
+            {
+                Append("[系统] 连接断开");
+                OnConnectionChanged?.Invoke(false);
+            });
         }
     }
 
@@ -208,29 +235,20 @@ public class GameClient : MonoBehaviour
         }
     }
 
-    private void AppendLog(string line)
-    {
-        lock (chatLog)
-        {
-            chatLog.Add(line);
-            while (chatLog.Count > MaxChatLog) chatLog.RemoveAt(0);
-        }
-    }
-
     private void Dispatch(ushort cmd, string body)
     {
         switch (cmd)
         {
             case Cmd.S2C_LOGIN_RESP:
-                AppendLog("[系统] 登录: " + body);
+                Append("[系统] 登录: " + body);
                 OnLoginResult?.Invoke(body);
                 break;
             case Cmd.S2C_REGISTER_RESP:
-                AppendLog("[注册] " + body);
+                Append("[注册] " + body);
                 OnRegisterResult?.Invoke(body);
                 break;
             case Cmd.S2C_ACCOUNT_LOGIN_RESP:
-                AppendLog("[账号登录] " + body);
+                Append("[账号登录] " + body);
                 OnAccountLoginResult?.Invoke(body);
                 break;
             case Cmd.S2C_CHAT:
@@ -240,7 +258,7 @@ public class GameClient : MonoBehaviour
                 {
                     string who = body.Substring(0, sep);
                     string text = body.Substring(sep + 1);
-                    AppendLog(who + ": " + text);
+                    Append(who + ": " + text);
                     OnChat?.Invoke(who, text);
                 }
                 break;
@@ -255,16 +273,19 @@ public class GameClient : MonoBehaviour
                         uint.TryParse(parts[0], out uint id) &&
                         float.TryParse(xy[0], out float x) &&
                         float.TryParse(xy[1], out float y))
+                    {
+                        Append("[移动] " + id + " -> " + x + "," + y);
                         OnMove?.Invoke(id, x, y);
+                    }
                 }
                 break;
             }
             case Cmd.S2C_PLAYER_LIST:
-                AppendLog("[在线] " + body);
+                Append("[在线] " + body);
                 OnPlayerList?.Invoke(body);
                 break;
             case Cmd.S2C_NOTIFY:
-                AppendLog("[系统] " + body);
+                Append("[系统] " + body);
                 OnNotice?.Invoke(body);
                 break;
             case Cmd.S2C_PONG:
@@ -276,11 +297,31 @@ public class GameClient : MonoBehaviour
 
     void Update()
     {
+        // 主线程队列：把后台线程收到的包派发到主线程
         lock (queueLock)
         {
             while (mainThreadQueue.Count > 0)
                 mainThreadQueue.Dequeue()();
         }
+
+        // 安全区：避开刘海 / 状态栏
+        if (safeRoot != null && Screen.width > 0 && Screen.height > 0)
+        {
+            Rect s = Screen.safeArea;
+            safeRoot.anchorMin = new Vector2(
+                Mathf.Clamp01(s.x / Screen.width),
+                Mathf.Clamp01(s.y / Screen.height));
+            safeRoot.anchorMax = new Vector2(
+                Mathf.Clamp01((s.x + s.width) / Screen.width),
+                Mathf.Clamp01((s.y + s.height) / Screen.height));
+        }
+
+        if (statusText != null)
+            statusText.text = "状态: " + status;
+        if (heartbeatText != null)
+            heartbeatText.text = "心跳: " + (lastPongTime < 0f
+                ? "等待中"
+                : Mathf.FloorToInt(Time.realtimeSinceStartup - lastPongTime) + " 秒前 PONG");
 
         // 保活：服务端超过 heartbeat 秒没收到任何包会断开连接
         if (running && stream != null && heartbeatIntervalSeconds > 0f &&
@@ -308,87 +349,307 @@ public class GameClient : MonoBehaviour
         try { stream?.Close(); tcp?.Close(); } catch { }
     }
 
-    /// <summary>供 UGUI 面板读取当前连接状态文本。</summary>
-    public string Status { get { return status; } }
+    // ---------------------------------------------------------------- UI 构建
 
-    void OnGUI()
+    private void BuildUI()
     {
-        if (!showIMGUI) return;  // UGUI 模式下不绘制旧 IMGUI 面板
-        // 设计稿坐标系：按屏幕/安全区等比缩放，手机竖屏、横屏和桌面都能完整显示
-        const float designW = 420f;
-        const float designH = 580f;
-        Rect safe = new Rect(0f, 0f, Screen.width, Screen.height);
-#if UNITY_2017_2_OR_NEWER
-        safe = Screen.safeArea;  // 避开刘海、状态栏等不可见区域
-#endif
-        float scale = Mathf.Clamp(
-            Mathf.Min(safe.width / designW, safe.height / designH), 1f, 2.4f);
-        float offsetX = safe.x + (safe.width - designW * scale) * 0.5f;
-        float offsetY = safe.y + (safe.height - designH * scale) * 0.5f;
+        GameObject canvasGo = new GameObject("LLGame_UGUI_Canvas");
+        Canvas canvas = canvasGo.AddComponent<Canvas>();
+        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.sortingOrder = 100;
 
-        Matrix4x4 oldMatrix = GUI.matrix;
-        GUI.matrix = Matrix4x4.TRS(new Vector3(offsetX, offsetY, 0f),
-            Quaternion.identity, new Vector3(scale, scale, 1f));
-        try
-        {
-            GUILayout.BeginArea(new Rect(0f, 0f, designW, designH), GUI.skin.box);
-            GUILayout.Space(6f);
-            GUILayout.Label("状态: " + status);
-            GUILayout.Label("玩家: " + playerName);
-            GUILayout.Label("心跳: " + (lastPongTime < 0f
-                ? "等待中"
-                : Mathf.FloorToInt(Time.realtimeSinceStartup - lastPongTime) + " 秒前 PONG"));
+        CanvasScaler scaler = canvasGo.AddComponent<CanvasScaler>();
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.referenceResolution = referenceResolution;
+        scaler.matchWidthOrHeight = 0.5f;
+        canvasGo.AddComponent<GraphicRaycaster>();
+        EnsureEventSystem();
 
-            GUILayout.Space(4f);
-            GUILayout.Label("--- 账号 ---");
-            GUILayout.BeginHorizontal();
-            GUILayout.Label("用户名", GUILayout.Width(64f));
-            accountUser = GUILayout.TextField(accountUser, GUILayout.Height(36f));
-            GUILayout.EndHorizontal();
-            GUILayout.BeginHorizontal();
-            GUILayout.Label("密码", GUILayout.Width(64f));
-            accountPass = GUILayout.PasswordField(accountPass, '*', GUILayout.Height(36f));
-            GUILayout.EndHorizontal();
-            GUILayout.BeginHorizontal();
-            if (GUILayout.Button("注册", GUILayout.Height(40f)))
-                Register(accountUser, accountPass);
-            if (GUILayout.Button("账号登录", GUILayout.Height(40f)))
-                AccountLogin(accountUser, accountPass);
-            if (GUILayout.Button("游客登录", GUILayout.Height(40f)))
-                Send(Cmd.C2S_LOGIN, playerName);
-            GUILayout.EndHorizontal();
+        // 安全区根节点：Update 里按 Screen.safeArea 改 anchor，避开刘海/状态栏
+        safeRoot = CreateRect("SafeAreaRoot", canvasGo.transform);
+        Stretch(safeRoot);
+        Image safeBg = safeRoot.gameObject.AddComponent<Image>();
+        safeBg.color = new Color(0f, 0f, 0f, 0.35f);
+        safeBg.raycastTarget = false;
 
-            GUILayout.Space(4f);
-            GUILayout.Label("--- 消息 ---");
-            chatScroll = GUILayout.BeginScrollView(chatScroll, GUILayout.Height(180f));
-            lock (chatLog)
-            {
-                foreach (string line in chatLog) GUILayout.Label(line);
-            }
-            GUILayout.EndScrollView();
+        RectTransform panel = CreateRect("Panel", safeRoot);
+        panel.anchorMin = panel.anchorMax = new Vector2(0.5f, 0.5f);
+        panel.pivot = new Vector2(0.5f, 0.5f);
+        panel.sizeDelta = new Vector2(680f, 1160f);
+        Image panelBg = panel.gameObject.AddComponent<Image>();
+        panelBg.color = new Color(0.08f, 0.09f, 0.12f, 0.96f);
 
-            GUILayout.BeginHorizontal();
-            chatInput = GUILayout.TextField(chatInput, GUILayout.Height(36f));
-            if (GUILayout.Button("发送", GUILayout.Width(72f), GUILayout.Height(40f)))
-            {
-                if (!string.IsNullOrEmpty(chatInput))
-                    Send(Cmd.C2S_CHAT, chatInput);
-                chatInput = "";
-            }
-            GUILayout.EndHorizontal();
-            GUILayout.BeginHorizontal();
-            if (GUILayout.Button("发送移动坐标 (10,20)", GUILayout.Height(40f)))
-                Send(Cmd.C2S_MOVE, "10,20");
-            if (GUILayout.Button("Ping", GUILayout.Width(80f), GUILayout.Height(40f)))
-                Send(Cmd.C2S_PING, "");
-            GUILayout.EndHorizontal();
-            GUILayout.EndArea();
-        }
-        finally
-        {
-            GUI.matrix = oldMatrix;
-        }
+        VerticalLayoutGroup v = panel.gameObject.AddComponent<VerticalLayoutGroup>();
+        v.padding = new RectOffset(24, 24, 20, 20);
+        v.spacing = 12f;
+        v.childAlignment = TextAnchor.UpperCenter;
+        v.childControlWidth = true;
+        v.childControlHeight = true;
+        v.childForceExpandWidth = true;
+        v.childForceExpandHeight = false;
+
+        statusText = AddText(panel, "状态: 未连接", 24, 34f);
+        heartbeatText = AddText(panel, "心跳: 等待中", 22, 30f);
+
+        AddText(panel, "--- 账号 ---", 26, 34f);
+        AddInputRow(panel, "用户名", false, out userInput);
+        AddInputRow(panel, "密码", true, out passInput);
+
+        RectTransform loginRow = AddRow(panel, 60f);
+        AddButton(loginRow, "注册", OnRegisterClick);
+        AddButton(loginRow, "账号登录", OnLoginClick);
+
+        AddText(panel, "--- 消息 ---", 26, 34f);
+        chatScroll = AddChatScroll(panel, 440f);
+
+        RectTransform inputRow = AddRow(panel, 64f);
+        chatInput = AddInput(inputRow, "输入消息", false);
+        AddButton(inputRow, "发送", OnSendClick, 140f);
+
+        RectTransform actionRow = AddRow(panel, 60f);
+        AddButton(actionRow, "发送移动坐标 (10,20)", OnMoveClick);
+        AddButton(actionRow, "Ping", OnPingClick, 160f);
     }
+
+    private static RectTransform CreateRect(string name, Transform parent)
+    {
+        GameObject go = new GameObject(name, typeof(RectTransform));
+        go.transform.SetParent(parent, false);
+        return (RectTransform)go.transform;
+    }
+
+    private static void Stretch(RectTransform rt)
+    {
+        rt.anchorMin = Vector2.zero;
+        rt.anchorMax = Vector2.one;
+        rt.offsetMin = Vector2.zero;
+        rt.offsetMax = Vector2.zero;
+    }
+
+    private Text AddText(Transform parent, string content, int size, float height)
+    {
+        RectTransform rt = CreateRect("Text", parent);
+        LayoutElement le = rt.gameObject.AddComponent<LayoutElement>();
+        // height <= 0 时不覆盖 Text 自身的 preferredHeight（聊天内容要能撑开 ScrollRect）
+        if (height > 0f) le.preferredHeight = height;
+
+        Text t = rt.gameObject.AddComponent<Text>();
+        t.font = font;
+        t.fontSize = size;
+        t.text = content;
+        t.color = Color.white;
+        t.alignment = TextAnchor.MiddleLeft;
+        t.horizontalOverflow = HorizontalWrapMode.Wrap;
+        t.verticalOverflow = VerticalWrapMode.Overflow;
+        t.raycastTarget = false;
+        return t;
+    }
+
+    private static RectTransform AddRow(Transform parent, float height)
+    {
+        RectTransform rt = CreateRect("Row", parent);
+        LayoutElement le = rt.gameObject.AddComponent<LayoutElement>();
+        le.preferredHeight = height;
+
+        HorizontalLayoutGroup h = rt.gameObject.AddComponent<HorizontalLayoutGroup>();
+        h.spacing = 12f;
+        h.childAlignment = TextAnchor.MiddleCenter;
+        h.childControlWidth = true;
+        h.childControlHeight = true;
+        h.childForceExpandWidth = true;
+        h.childForceExpandHeight = true;
+        return rt;
+    }
+
+    private void AddInputRow(Transform parent, string label, bool password,
+                             out InputField field)
+    {
+        RectTransform row = AddRow(parent, 60f);
+        Text lab = AddText(row, label, 24, 60f);
+        LayoutElement labLe = lab.GetComponent<LayoutElement>();
+        labLe.preferredWidth = 110f;
+        labLe.flexibleWidth = 0f;
+        field = AddInput(row, password ? "输入密码" : "输入用户名", password);
+    }
+
+    private InputField AddInput(Transform parent, string placeholder, bool password)
+    {
+        RectTransform rt = CreateRect("InputField", parent);
+        LayoutElement le = rt.gameObject.AddComponent<LayoutElement>();
+        le.preferredHeight = 56f;
+        le.flexibleWidth = 1f;
+
+        Image bg = rt.gameObject.AddComponent<Image>();
+        bg.color = new Color(1f, 1f, 1f, 0.14f);
+
+        InputField field = rt.gameObject.AddComponent<InputField>();
+        field.lineType = InputField.LineType.SingleLine;
+        field.contentType = password
+            ? InputField.ContentType.Password
+            : InputField.ContentType.Standard;
+
+        Text text = AddText(rt, "", 24, 0f);
+        Stretch(text.rectTransform);
+        text.rectTransform.offsetMin = new Vector2(12f, 4f);
+        text.rectTransform.offsetMax = new Vector2(-12f, -4f);
+        text.alignment = TextAnchor.MiddleLeft;
+        text.supportRichText = false;
+        field.textComponent = text;
+
+        Text ph = AddText(rt, placeholder, 22, 0f);
+        Stretch(ph.rectTransform);
+        ph.rectTransform.offsetMin = new Vector2(12f, 4f);
+        ph.rectTransform.offsetMax = new Vector2(-12f, -4f);
+        ph.color = new Color(1f, 1f, 1f, 0.45f);
+        field.placeholder = ph;
+
+        return field;
+    }
+
+    private Button AddButton(Transform parent, string label,
+                             UnityEngine.Events.UnityAction action,
+                             float preferredWidth = -1f)
+    {
+        RectTransform rt = CreateRect("Button", parent);
+        LayoutElement le = rt.gameObject.AddComponent<LayoutElement>();
+        le.preferredHeight = 56f;
+        if (preferredWidth > 0f)
+        {
+            le.preferredWidth = preferredWidth;
+            le.flexibleWidth = 0f;
+        }
+        else
+        {
+            le.flexibleWidth = 1f;
+        }
+
+        Image bg = rt.gameObject.AddComponent<Image>();
+        bg.color = new Color(0.20f, 0.45f, 0.85f, 0.95f);
+
+        Button btn = rt.gameObject.AddComponent<Button>();
+        btn.targetGraphic = bg;
+        btn.onClick.AddListener(action);
+
+        Text t = AddText(rt, label, 24, 0f);
+        Stretch(t.rectTransform);
+        t.alignment = TextAnchor.MiddleCenter;
+        return btn;
+    }
+
+    private ScrollRect AddChatScroll(Transform parent, float height)
+    {
+        RectTransform rt = CreateRect("ChatScroll", parent);
+        LayoutElement le = rt.gameObject.AddComponent<LayoutElement>();
+        le.preferredHeight = height;
+
+        Image bg = rt.gameObject.AddComponent<Image>();
+        bg.color = new Color(0f, 0f, 0f, 0.35f);
+
+        ScrollRect sr = rt.gameObject.AddComponent<ScrollRect>();
+        sr.horizontal = false;
+        sr.vertical = true;
+        sr.movementType = ScrollRect.MovementType.Clamped;
+
+        RectTransform viewport = CreateRect("Viewport", rt);
+        Stretch(viewport);
+        viewport.offsetMin = new Vector2(8f, 8f);
+        viewport.offsetMax = new Vector2(-8f, -8f);
+        Image maskImg = viewport.gameObject.AddComponent<Image>();
+        maskImg.color = new Color(1f, 1f, 1f, 0.01f);
+        Mask mask = viewport.gameObject.AddComponent<Mask>();
+        mask.showMaskGraphic = false;
+        sr.viewport = viewport;
+
+        RectTransform content = CreateRect("Content", viewport);
+        content.anchorMin = new Vector2(0f, 1f);
+        content.anchorMax = new Vector2(1f, 1f);
+        content.pivot = new Vector2(0.5f, 1f);
+        content.anchoredPosition = Vector2.zero;
+        content.sizeDelta = Vector2.zero;
+
+        VerticalLayoutGroup vl = content.gameObject.AddComponent<VerticalLayoutGroup>();
+        vl.padding = new RectOffset(4, 4, 4, 4);
+        vl.spacing = 4f;
+        vl.childControlWidth = true;
+        vl.childControlHeight = true;
+        vl.childForceExpandWidth = true;
+        vl.childForceExpandHeight = false;
+
+        ContentSizeFitter fitter = content.gameObject.AddComponent<ContentSizeFitter>();
+        fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+        sr.content = content;
+
+        chatText = AddText(content, "", 22, 0f);
+        chatText.alignment = TextAnchor.UpperLeft;
+        return sr;
+    }
+
+    private static void EnsureEventSystem()
+    {
+        if (UnityEngine.Object.FindObjectOfType<EventSystem>() != null) return;
+        GameObject go = new GameObject("EventSystem");
+        go.AddComponent<EventSystem>();
+#if ENABLE_INPUT_SYSTEM && PACKAGE_INPUTSYSTEM
+        go.AddComponent<UnityEngine.InputSystem.UI.InputSystemUIInputModule>();
+#else
+        go.AddComponent<StandaloneInputModule>();
+#endif
+    }
+
+    private static Font PickFont()
+    {
+        // 中文字体优先，否则内置 Arial 会显示方块
+        string[] names = { "Microsoft YaHei", "SimHei", "Noto Sans CJK SC",
+                           "PingFang SC", "Arial" };
+        Font f = Font.CreateDynamicFontFromOSFont(names, 24);
+        return f != null ? f : Resources.GetBuiltinResource<Font>("Arial.ttf");
+    }
+
+    // ---------------------------------------------------------------- UI 事件
+
+    private void Append(string line)
+    {
+        lines.Add(line);
+        while (lines.Count > MaxLines) lines.RemoveAt(0);
+        if (chatText == null) return;
+
+        chatText.text = string.Join("\n", lines.ToArray());
+        Canvas.ForceUpdateCanvases();
+        if (chatScroll != null) chatScroll.verticalNormalizedPosition = 0f;
+    }
+
+    private void OnRegisterClick()
+    {
+        if (userInput != null && passInput != null)
+            Register(userInput.text, passInput.text);
+    }
+
+    private void OnLoginClick()
+    {
+        if (userInput != null && passInput != null)
+            AccountLogin(userInput.text, passInput.text);
+    }
+
+    private void OnSendClick()
+    {
+        if (chatInput == null) return;
+        string msg = chatInput.text;
+        if (string.IsNullOrEmpty(msg)) return;
+        Send(Cmd.C2S_CHAT, msg);
+        chatInput.text = "";
+    }
+
+    private void OnMoveClick()
+    {
+        Send(Cmd.C2S_MOVE, "10,20");
+    }
+
+    private void OnPingClick()
+    {
+        Send(Cmd.C2S_PING, "");
+    }
+
+    // ---------------------------------------------------------------- 字节工具
 
     private static void WriteU32LE(byte[] b, int off, uint v)
     {
