@@ -13,12 +13,20 @@ apt-get update -y
 apt-get install -y build-essential cmake git
 
 echo "==> [2/5] 同步代码到 $DEST"
-mkdir -p "$DEST/include" "$DEST/src" "$DEST/tests"
-cp -f "$SRC"/CMakeLists.txt "$DEST/"
-cp -f "$SRC"/include/*.h "$DEST/include/"
-cp -f "$SRC"/src/*.cpp "$DEST/src/"
-if [ -f "$SRC/tests/client.py" ]; then
-    cp -f "$SRC/tests/client.py" "$DEST/tests/"
+SRC_REAL="$(cd "$SRC" && pwd)"
+if [ "$SRC_REAL" = "$DEST" ]; then
+    echo "    源码已在 $DEST，跳过复制"
+else
+    mkdir -p "$DEST/include" "$DEST/src" "$DEST/tests"
+    cp -f "$SRC"/CMakeLists.txt "$DEST/"
+    cp -f "$SRC"/include/*.h "$DEST/include/"
+    cp -f "$SRC"/src/*.cpp "$DEST/src/"
+    if [ -f "$SRC/tests/client.py" ]; then
+        cp -f "$SRC/tests/client.py" "$DEST/tests/"
+    fi
+    if [ -f "$SRC/tests/GameClient.cs" ]; then
+        cp -f "$SRC/tests/GameClient.cs" "$DEST/tests/"
+    fi
 fi
 
 echo "==> [3/5] 编译（Release）"
