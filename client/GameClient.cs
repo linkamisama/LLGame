@@ -104,7 +104,7 @@ public class GameClient : MonoBehaviour
         }
     }
 
-    public void Send(ushort cmd, string body)
+    public void Send(ushort cmd, string body = "")
     {
         if (!running || stream == null) return;
         try
@@ -307,53 +307,80 @@ public class GameClient : MonoBehaviour
 
     void OnGUI()
     {
-        GUILayout.BeginArea(new Rect(10, 10, 420, 580), GUI.skin.box);
-        GUILayout.Label("状态: " + status);
-        GUILayout.Label("玩家: " + playerName);
-        GUILayout.Label("心跳: " + (lastPongTime < 0f
-            ? "等待中"
-            : Mathf.FloorToInt(Time.realtimeSinceStartup - lastPongTime) + " 秒前 PONG"));
+        // 设计稿坐标系：按屏幕/安全区等比缩放，手机竖屏、横屏和桌面都能完整显示
+        const float designW = 420f;
+        const float designH = 580f;
+        Rect safe = new Rect(0f, 0f, Screen.width, Screen.height);
+#if UNITY_2017_2_OR_NEWER
+        safe = Screen.safeArea;  // 避开刘海、状态栏等不可见区域
+#endif
+        float scale = Mathf.Clamp(
+            Mathf.Min(safe.width / designW, safe.height / designH), 1f, 2.4f);
+        float offsetX = safe.x + (safe.width - designW * scale) * 0.5f;
+        float offsetY = safe.y + (safe.height - designH * scale) * 0.5f;
 
-        GUILayout.Label("--- 账号 ---");
-        GUILayout.BeginHorizontal();
-        GUILayout.Label("用户名", GUILayout.Width(56));
-        accountUser = GUILayout.TextField(accountUser);
-        GUILayout.EndHorizontal();
-        GUILayout.BeginHorizontal();
-        GUILayout.Label("密码", GUILayout.Width(56));
-        accountPass = GUILayout.PasswordField(accountPass, '*');
-        GUILayout.EndHorizontal();
-        GUILayout.BeginHorizontal();
-        if (GUILayout.Button("注册"))
-            Register(accountUser, accountPass);
-        if (GUILayout.Button("账号登录"))
-            AccountLogin(accountUser, accountPass);
-        if (GUILayout.Button("游客登录"))
-            Send(Cmd.C2S_LOGIN, playerName);
-        GUILayout.EndHorizontal();
-
-        GUILayout.Label("--- 消息 ---");
-        chatScroll = GUILayout.BeginScrollView(chatScroll, GUILayout.Height(220));
-        lock (chatLog)
+        Matrix4x4 oldMatrix = GUI.matrix;
+        GUI.matrix = Matrix4x4.TRS(new Vector3(offsetX, offsetY, 0f),
+            Quaternion.identity, new Vector3(scale, scale, 1f));
+        try
         {
-            foreach (string line in chatLog) GUILayout.Label(line);
-        }
-        GUILayout.EndScrollView();
+            GUILayout.BeginArea(new Rect(0f, 0f, designW, designH), GUI.skin.box);
+            GUILayout.Space(6f);
+            GUILayout.Label("状态: " + status);
+            GUILayout.Label("玩家: " + playerName);
+            GUILayout.Label("心跳: " + (lastPongTime < 0f
+                ? "等待中"
+                : Mathf.FloorToInt(Time.realtimeSinceStartup - lastPongTime) + " 秒前 PONG"));
 
-        GUILayout.BeginHorizontal();
-        chatInput = GUILayout.TextField(chatInput);
-        if (GUILayout.Button("发送", GUILayout.Width(60)))
-        {
-            if (!string.IsNullOrEmpty(chatInput))
-                Send(Cmd.C2S_CHAT, chatInput);
-            chatInput = "";
+            GUILayout.Space(4f);
+            GUILayout.Label("--- 账号 ---");
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("用户名", GUILayout.Width(64f));
+            accountUser = GUILayout.TextField(accountUser, GUILayout.Height(36f));
+            GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("密码", GUILayout.Width(64f));
+            accountPass = GUILayout.PasswordField(accountPass, '*', GUILayout.Height(36f));
+            GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("注册", GUILayout.Height(40f)))
+                Register(accountUser, accountPass);
+            if (GUILayout.Button("账号登录", GUILayout.Height(40f)))
+                AccountLogin(accountUser, accountPass);
+            if (GUILayout.Button("游客登录", GUILayout.Height(40f)))
+                Send(Cmd.C2S_LOGIN, playerName);
+            GUILayout.EndHorizontal();
+
+            GUILayout.Space(4f);
+            GUILayout.Label("--- 消息 ---");
+            chatScroll = GUILayout.BeginScrollView(chatScroll, GUILayout.Height(180f));
+            lock (chatLog)
+            {
+                foreach (string line in chatLog) GUILayout.Label(line);
+            }
+            GUILayout.EndScrollView();
+
+            GUILayout.BeginHorizontal();
+            chatInput = GUILayout.TextField(chatInput, GUILayout.Height(36f));
+            if (GUILayout.Button("发送", GUILayout.Width(72f), GUILayout.Height(40f)))
+            {
+                if (!string.IsNullOrEmpty(chatInput))
+                    Send(Cmd.C2S_CHAT, chatInput);
+                chatInput = "";
+            }
+            GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("发送移动坐标 (10,20)", GUILayout.Height(40f)))
+                Send(Cmd.C2S_MOVE, "10,20");
+            if (GUILayout.Button("Ping", GUILayout.Width(80f), GUILayout.Height(40f)))
+                Send(Cmd.C2S_PING, "");
+            GUILayout.EndHorizontal();
+            GUILayout.EndArea();
         }
-        GUILayout.EndHorizontal();
-        if (GUILayout.Button("发送移动坐标 (10,20)"))
-            Send(Cmd.C2S_MOVE, "10,20");
-        if (GUILayout.Button("Ping"))
-            Send(Cmd.C2S_PING);
-        GUILayout.EndArea();
+        finally
+        {
+            GUI.matrix = oldMatrix;
+        }
     }
 
     private static void WriteU32LE(byte[] b, int off, uint v)

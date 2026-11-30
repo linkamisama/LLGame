@@ -18,6 +18,17 @@
 6. 提示：Inspector 里 `autoGuestLogin` 为 true 时连接后会自动游客登录；要用账号系统请取消勾选。
 7. 也可订阅 `OnRegisterResult` / `OnAccountLoginResult` / `OnChat` / `OnMove` / `OnPlayerList` / `OnNotice` 等事件驱动游戏对象。
 
+## 手机屏幕适配
+
+界面用 **IMGUI 设计稿坐标 + 等比缩放**：代码里按 `420 × 580` 的逻辑尺寸排版（`OnGUI` 顶部的 `designW` / `designH`），运行时根据 `Screen.safeArea`（刘海屏/状态栏安全区）计算缩放，居中显示。
+
+- 缩放系数 `Mathf.Clamp(..., 1f, 2.4f)`：手机会自动放大到能填满屏幕宽度，桌面也不会小得看不清。
+- 按钮高度统一 40px 逻辑像素（实际随缩放放大），输入框 36px，适合手指点击。
+- 聊天日志区高度 180px 逻辑像素，横竖屏都不会挤出面板。
+- 改版式只改 `OnGUI` 里的 `designW` / `designH` 和各行 `GUILayout.Height(...)`，不用管具体手机分辨率。
+
+> 注意：这是 IMGUI（`OnGUI`）方案，适合调试面板。正式上线建议换成 UGUI / UI Toolkit + Canvas Scaler，做更精细的多分辨率适配。
+
 ## 联机验证（不用 Python）
 
 要验证广播是否通，需要**两个客户端同时在线**。Unity 工程同一时间只能开一个 Editor，推荐两种方式：
