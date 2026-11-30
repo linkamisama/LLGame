@@ -15,7 +15,7 @@ using UnityEngine;
 public class GameClient : MonoBehaviour
 {
     [Header("服务器地址")]
-    public string host = "127.0.0.1";
+    public string host = "106.52.75.214";
     public int port = 9000;
     public string playerName = "UnityPlayer";
     public bool autoGuestLogin = true;  // 连接后自动以游客身份登录（旧行为）

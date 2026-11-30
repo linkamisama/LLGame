@@ -12,7 +12,7 @@
 
 1. 把 `GameClient.cs` 拖进 Unity 工程的 `Assets/Scripts/`。
 2. 新建空 GameObject，挂上 `GameClient` 组件。
-3. 在 Inspector 填 `host`（本地 `127.0.0.1`，云服务器填公网 IP）和 `port`（默认 `9000`）。
+3. 在 Inspector 填 `host`（默认已设为云服务器公网 IP `106.52.75.214`；连本地服务时改成 `127.0.0.1`）和 `port`（默认 `9000`）。
 4. 运行场景，OnGUI 面板上半部分是「账号」区：输入用户名/密码后点「注册」或「账号登录」；也可以点「游客登录」走旧的无密码登录。
 5. 下半部分可发聊天、发移动坐标、Ping；收到的消息显示在滚动日志区。
 6. 提示：Inspector 里 `autoGuestLogin` 为 true 时连接后会自动游客登录；要用账号系统请取消勾选。
