@@ -7,7 +7,8 @@ using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 /// <summary>
-/// Windows 独立包：无边框透明窗口，空白处点击穿透到桌面。
+/// Windows 独立包：无边框透明窗口，空白处点击穿透到桌面；桌宠态可拖动宠物本体移动窗口。
+/// 登录/聊天态保留边框方便拉伸，登录成功后切成无边框桌宠小窗。
 /// 依赖 Player Settings：关闭 DXGI Flip Model、开启 Preserve Framebuffer Alpha、窗口模式为 Windowed。
 /// 编辑器里不改窗口，避免影响正常预览。
 /// </summary>
@@ -23,9 +24,12 @@ public class TransparentWindow : MonoBehaviour
     const int GWL_EXSTYLE = -20;
     const int WS_CAPTION = 0x00C00000;
     const int WS_THICKFRAME = 0x00040000;
+    const long WS_POPUP = 0x80000000L;
     const int WS_EX_TRANSPARENT = 0x00000020;
     const uint SWP_NOSIZE = 0x0001;
     const uint SWP_NOMOVE = 0x0002;
+    const uint SWP_NOZORDER = 0x0004;
+    const uint SWP_NOACTIVATE = 0x0010;
     const uint SWP_FRAMECHANGED = 0x0020;
     const uint SWP_SHOWWINDOW = 0x0040;
 
@@ -35,6 +39,7 @@ public class TransparentWindow : MonoBehaviour
     IntPtr hwnd;
     bool clickThrough;
     bool panelsPrepared;
+    bool frameless;
     readonly List<RaycastResult> hits = new List<RaycastResult>();
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -75,7 +80,8 @@ public class TransparentWindow : MonoBehaviour
         hwnd = FindUnityWindow();
         if (hwnd == IntPtr.Zero) return;
 
-        // 保留标题栏和粗边框，才能拖动、拉伸。尺寸用 Player Settings 里的小窗口。
+        // 启动时（登录页）保留标题栏和粗边框，才能拖动、拉伸。
+        // 登录成功后 GameClient 会调 SetFrameless(true) 切成桌宠小窗。
         long style = GetWindowLongPtr(hwnd, GWL_STYLE).ToInt64();
         style |= WS_CAPTION | WS_THICKFRAME;
         SetWindowLongPtr(hwnd, GWL_STYLE, new IntPtr(style));
@@ -86,6 +92,55 @@ public class TransparentWindow : MonoBehaviour
         IntPtr z = alwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST;
         SetWindowPos(hwnd, z, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
         PrepareCameras();
+    }
+
+    /// <summary>桌宠态切无边框小窗，聊天/登录态恢复可拉伸边框。</summary>
+    public void SetFrameless(bool value)
+    {
+#if !UNITY_EDITOR && UNITY_STANDALONE_WIN
+        if (hwnd == IntPtr.Zero) ApplyWindow();
+        if (hwnd == IntPtr.Zero || frameless == value) return;
+        frameless = value;
+
+        long style = GetWindowLongPtr(hwnd, GWL_STYLE).ToInt64();
+        if (value)
+        {
+            style &= ~(WS_CAPTION | WS_THICKFRAME);
+            style |= WS_POPUP;
+        }
+        else
+        {
+            style &= ~WS_POPUP;
+            style |= WS_CAPTION | WS_THICKFRAME;
+        }
+        SetWindowLongPtr(hwnd, GWL_STYLE, new IntPtr(style));
+        SetWindowPos(hwnd, alwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST,
+            0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+#endif
+    }
+
+    /// <summary>改变窗口像素尺寸（不改位置）。桌宠小窗 / 聊天大窗之间切换用。</summary>
+    public void Resize(int width, int height)
+    {
+#if !UNITY_EDITOR && UNITY_STANDALONE_WIN
+        if (hwnd == IntPtr.Zero) ApplyWindow();
+        if (hwnd == IntPtr.Zero) return;
+        SetWindowPos(hwnd, IntPtr.Zero, 0, 0, width, height,
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+#endif
+    }
+
+    /// <summary>按屏幕像素增量移动窗口。PetDragHandler 拖动桌宠时调用。</summary>
+    public void MoveBy(int dx, int dy)
+    {
+#if !UNITY_EDITOR && UNITY_STANDALONE_WIN
+        if (hwnd == IntPtr.Zero) ApplyWindow();
+        if (hwnd == IntPtr.Zero) return;
+        RectNative r;
+        if (!GetWindowRect(hwnd, out r)) return;
+        SetWindowPos(hwnd, IntPtr.Zero, r.left + dx, r.top + dy, 0, 0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+#endif
     }
 
     static void PrepareCameras()
@@ -108,15 +163,16 @@ public class TransparentWindow : MonoBehaviour
             Image image = images[i];
             if (!image.gameObject.scene.IsValid()) continue;
             string name = image.gameObject.name;
-            if (name == "LoginPanel" || name == "ChatPanel")
+            if (name == "LoginPanel" || name == "ChatPanel" || name == "PetPanel")
             {
+                // 面板底色透明且不接收射线，空白区域才能穿透到桌面
                 Color c = image.color;
                 c.a = 0f;
                 image.color = c;
                 image.raycastTarget = false;
                 found = true;
             }
-            else if (name == "Card" || name == "TopBar" || name == "ChatScroll")
+            else if (name == "Card" || name == "TopBar" || name == "ChatScroll" || name == "PetImage")
             {
                 image.raycastTarget = true;
             }
@@ -258,6 +314,9 @@ public class TransparentWindow : MonoBehaviour
 
     [DllImport("user32.dll")]
     static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+
+    [DllImport("user32.dll")]
+    static extern bool GetWindowRect(IntPtr hWnd, out RectNative lpRect);
 
     [DllImport("user32.dll")]
     static extern bool GetCursorPos(out Point lpPoint);

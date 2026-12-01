@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.IO;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -15,6 +16,7 @@ public static class LLGameUIBuilder
     private const string LoginPath = PrefabDir + "/LoginPanel.prefab";
     private const string ChatPath = PrefabDir + "/ChatPanel.prefab";
     private const string RootPath = PrefabDir + "/LLGameUI.prefab";
+    private const string IdleFramesDir = "Assets/Arts/Kuromi/Sequences/Idle_8f";
 
     private static readonly Color Bg = new Color(0.07f, 0.08f, 0.11f, 1f);
     private static readonly Color Card = new Color(0.13f, 0.15f, 0.19f, 1f);
@@ -30,6 +32,7 @@ public static class LLGameUIBuilder
     {
         var resources = LoadSkin();
         var font = LoadFont();
+        var idleFrames = LoadIdleFrames();
 
         EnsureFolder("Assets/Prefabs");
 
@@ -37,9 +40,10 @@ public static class LLGameUIBuilder
         var chat = BuildChat(resources, font);
         var root = BuildRoot(login, chat);
 
-        WireScene(root);
+        WireScene(root, idleFrames);
 
-        Debug.Log("[LLGameUIBuilder] 已生成 " + LoginPath + "、" + ChatPath + "、" + RootPath);
+        Debug.Log("[LLGameUIBuilder] 已生成 " + LoginPath + "、" + ChatPath + "、" + RootPath +
+                  "，待机序列帧 " + idleFrames.Length + " 帧");
     }
 
     private static DefaultControls.Resources LoadSkin()
@@ -74,6 +78,49 @@ public static class LLGameUIBuilder
         if (font == null)
             Debug.LogWarning("[LLGameUIBuilder] 未找到中文字体，界面中文可能显示为方块。");
         return font;
+    }
+
+    /// <summary>读取 Kuromi 待机呼吸 8 帧，必要时自动改成 Sprite 导入设置。</summary>
+    private static Sprite[] LoadIdleFrames()
+    {
+        if (!AssetDatabase.IsValidFolder(IdleFramesDir))
+        {
+            Debug.LogWarning("[LLGameUIBuilder] 未找到 " + IdleFramesDir + "，桌宠将没有动画。");
+            return new Sprite[0];
+        }
+
+        string[] guids = AssetDatabase.FindAssets("t:Sprite", new[] { IdleFramesDir });
+        if (guids.Length == 0)
+        {
+            // 资源可能是默认 Texture 导入类型，自动转成 Sprite
+            string[] texGuids = AssetDatabase.FindAssets("t:Texture2D", new[] { IdleFramesDir });
+            foreach (string texGuid in texGuids)
+            {
+                string path = AssetDatabase.GUIDToAssetPath(texGuid);
+                var importer = AssetImporter.GetAtPath(path) as TextureImporter;
+                if (importer == null) continue;
+                importer.textureType = TextureImporterType.Sprite;
+                importer.spriteImportMode = SpriteImportMode.Single;
+                importer.alphaIsTransparency = true;
+                importer.mipmapEnabled = false;
+                importer.textureCompression = TextureImporterCompression.Uncompressed;
+                importer.SaveAndReimport();
+            }
+            guids = AssetDatabase.FindAssets("t:Sprite", new[] { IdleFramesDir });
+        }
+
+        var frames = new List<Sprite>();
+        foreach (string guid in guids)
+        {
+            string path = AssetDatabase.GUIDToAssetPath(guid);
+            Sprite sprite = AssetDatabase.LoadAssetAtPath<Sprite>(path);
+            if (sprite != null) frames.Add(sprite);
+        }
+        frames.Sort((a, b) => string.CompareOrdinal(a.name, b.name));
+
+        if (frames.Count == 0)
+            Debug.LogWarning("[LLGameUIBuilder] " + IdleFramesDir + " 下没有可用 Sprite。");
+        return frames.ToArray();
     }
 
     private static GameObject BuildLogin(DefaultControls.Resources resources, Font font)
@@ -185,6 +232,9 @@ public static class LLGameUIBuilder
         var ping = CreateButton("PingButton", "心跳", panel.transform, Secondary, resources);
         SetBottomRight(ping.GetComponent<RectTransform>(), 304f, 24f, new Vector2(128f, 52f));
 
+        var back = CreateButton("BackToPetButton", "回到桌宠", panel.transform, Secondary, resources);
+        SetBottomRight(back.GetComponent<RectTransform>(), 444f, 24f, new Vector2(156f, 52f));
+
         ApplyFont(panel, font);
         SetLayer(panel);
         PrefabUtility.SaveAsPrefabAsset(panel, ChatPath);
@@ -218,13 +268,48 @@ public static class LLGameUIBuilder
         Stretch(chat.GetComponent<RectTransform>());
         chat.SetActive(false);
 
+        var pet = BuildPet();
+        pet.transform.SetParent(safeGo.transform, false);
+        Stretch(pet.GetComponent<RectTransform>());
+        pet.SetActive(false);
+
         SetLayer(root);
         var saved = PrefabUtility.SaveAsPrefabAsset(root, RootPath);
         Object.DestroyImmediate(root);
         return saved;
     }
 
-    private static void WireScene(GameObject uiPrefab)
+    /// <summary>桌宠面板：全屏透明底不接收射线，中间 PetImage 负责动画、点击和拖动。</summary>
+    private static GameObject BuildPet()
+    {
+        var panel = new GameObject("PetPanel", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+        var bg = panel.GetComponent<Image>();
+        bg.color = new Color(0f, 0f, 0f, 0f);
+        bg.raycastTarget = false;   // 空白区域点击穿透到桌面
+        Stretch(panel.GetComponent<RectTransform>());
+
+        // PetImage 同时挂 Button（单击/双击）和 PetDragHandler（拖动窗口）
+        var pet = new GameObject("PetImage", typeof(RectTransform), typeof(CanvasRenderer),
+            typeof(Image), typeof(Button), typeof(PetDragHandler));
+        pet.transform.SetParent(panel.transform, false);
+        var rt = pet.GetComponent<RectTransform>();
+        rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
+        rt.pivot = new Vector2(0.5f, 0.5f);
+        rt.anchoredPosition = Vector2.zero;
+        rt.sizeDelta = new Vector2(320f, 320f);
+
+        var image = pet.GetComponent<Image>();
+        image.color = Color.white;
+        image.preserveAspect = true;
+        image.raycastTarget = true;
+
+        var button = pet.GetComponent<Button>();
+        button.transition = Selectable.Transition.None;   // 别让点击染色盖住贴图
+
+        return panel;
+    }
+
+    private static void WireScene(GameObject uiPrefab, Sprite[] idleFrames)
     {
         var scene = EditorSceneManager.OpenScene("Assets/Scenes/SampleScene.unity");
         var client = Object.FindObjectOfType<GameClient>();
@@ -234,6 +319,8 @@ public static class LLGameUIBuilder
             client = go.AddComponent<GameClient>();
         }
         client.uiPrefab = uiPrefab;
+        client.idleFrames = idleFrames;
+        client.idleFps = 8f;
         EditorSceneManager.MarkSceneDirty(scene);
         EditorSceneManager.SaveScene(scene);
     }

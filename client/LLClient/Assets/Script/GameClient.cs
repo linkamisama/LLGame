@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Net.Sockets;
 using System.Text;
@@ -13,7 +14,7 @@ using UnityEngine.UI;
 ///
 /// 用法: 新建空 GameObject 挂上本脚本，把做好的 UI prefab 拖到 uiPrefab 字段。
 /// prefab 根节点需挂 Canvas；节点命名必须按 README 的层级约定，代码按名字找控件绑定。
-/// 启动只显示登录页，收到服务端 OK 响应后切到聊天页。
+/// 启动只显示登录页；登录成功后进入桌宠态（播放待机序列帧），双击宠物才打开聊天页。
 /// 网络收包在后台线程，通过主线程队列派发，避免 Unity API 跨线程报错。
 /// </summary>
 [DisallowMultipleComponent]
@@ -29,6 +30,19 @@ public class GameClient : MonoBehaviour
 
     [Tooltip("自动心跳间隔（秒），需小于服务端 heartbeat 超时，默认服务端为 60 秒")]
     public float heartbeatIntervalSeconds = 15f;
+
+    [Header("桌宠")]
+    [Tooltip("待机序列帧，留空则自动从 Resources/Kuromi/Idle 加载；运行 LLGame > Build UI Prefabs 会自动绑定")]
+    public Sprite[] idleFrames;
+    [Tooltip("待机动画帧率")]
+    [Range(1f, 30f)]
+    public float idleFps = 8f;
+    [Tooltip("双击宠物打开聊天窗口")]
+    public bool doubleClickOpensChat = true;
+    [Tooltip("单击宠物时的轻微弹跳反馈")]
+    public bool reactOnClick = true;
+    [Tooltip("双击判定时间窗口（秒）")]
+    public float doubleClickThreshold = 0.35f;
 
     // 与服务端 packet.h 保持一致
     public static class Cmd
@@ -70,6 +84,8 @@ public class GameClient : MonoBehaviour
     public event Action<string> OnNotice;
     public event Action<bool> OnConnectionChanged;
     public event Action OnPong;
+    public event Action OnEnterPetMode;
+    public event Action OnOpenChat;
 
     private string status = "未连接";
     private float lastPingTime;
@@ -79,8 +95,11 @@ public class GameClient : MonoBehaviour
     // ---- 从 prefab 绑定的控件 ----
     private GameObject uiRoot;
     private RectTransform safeRoot;
+    private CanvasScaler canvasScaler;
     private GameObject loginPanel;
     private GameObject chatPanel;
+    private GameObject petPanel;
+    private Image petImage;
     private Text loginStatusText;
     private Text loginErrorText;
     private Text chatUserText;
@@ -93,6 +112,12 @@ public class GameClient : MonoBehaviour
     private ScrollRect chatScroll;
     private readonly List<string> lines = new List<string>();
     private const int MaxLines = 40;
+
+    // 桌宠动画 / 交互状态
+    private int idleFrameIndex;
+    private float idleFrameTimer;
+    private float lastPetTapTime = -10f;
+    private Coroutine petFeedback;
 
     /// <summary>供外部读取当前连接状态文本。</summary>
     public string Status { get { return status; } }
@@ -129,6 +154,7 @@ public class GameClient : MonoBehaviour
         // 根节点必须是 Canvas
         if (uiRoot.GetComponent<Canvas>() == null)
             Debug.LogError("[GameClient] uiPrefab 根节点需要挂 Canvas 组件。");
+        canvasScaler = uiRoot.GetComponent<CanvasScaler>();
 
         EnsureEventSystem();
 
@@ -156,11 +182,43 @@ public class GameClient : MonoBehaviour
         BindClick("SafeAreaRoot/ChatPanel/MoveButton", OnMoveClick, ref ok);
         BindClick("SafeAreaRoot/ChatPanel/PingButton", OnPingClick, ref ok);
 
+        // 桌宠节点是可选的：旧 prefab 没有也能正常用（登录后直接进聊天）
+        bool petOk = true;
+        petPanel = BindGo("SafeAreaRoot/PetPanel", ref petOk);
+        if (petPanel != null)
+        {
+            petImage = BindComp<Image>("SafeAreaRoot/PetPanel/PetImage", ref petOk);
+            BindClick("SafeAreaRoot/PetPanel/PetImage", OnPetClick, ref petOk);
+        }
+        BindClick("SafeAreaRoot/ChatPanel/BackToPetButton", OnBackToPetClick, ref petOk);
+        petPanel = petOk ? petPanel : null;
+        if (!petOk)
+            Debug.LogWarning("[GameClient] 桌宠节点不完整，将退回旧行为：登录后直接打开聊天页。");
+
+        LoadIdleFrames();
+
         if (!ok) return false;
 
+        loginPanel.SetActive(true);
         chatPanel.SetActive(false);   // 启动只显示登录页
+        if (petPanel != null) petPanel.SetActive(false);
         Append("[系统] 界面已就绪");
         return true;
+    }
+
+    private void LoadIdleFrames()
+    {
+        if (idleFrames != null && idleFrames.Length > 0) return;
+        idleFrames = Resources.LoadAll<Sprite>("Kuromi/Idle");
+        if (idleFrames != null && idleFrames.Length > 0)
+        {
+            Array.Sort(idleFrames, (a, b) => string.Compare(a.name, b.name, StringComparison.Ordinal));
+            Debug.Log("[GameClient] 从 Resources/Kuromi/Idle 加载了 " + idleFrames.Length + " 帧待机动画");
+        }
+        else if (petPanel != null)
+        {
+            Debug.LogWarning("[GameClient] 待机序列帧为空，桌宠不会动。运行 LLGame > Build UI Prefabs 可自动绑定，或手动拖 8 张 idle_*.png 到 idleFrames。");
+        }
     }
 
     private Transform Find(string path, ref bool ok)
@@ -382,13 +440,13 @@ public class GameClient : MonoBehaviour
         {
             case Cmd.S2C_REGISTER_RESP:
                 Append("[注册] " + body);
-                if (IsOk(body)) ShowChat(body);
+                if (IsOk(body)) ShowPet(body);
                 else if (loginErrorText != null) loginErrorText.text = "注册失败: " + body;
                 OnRegisterResult?.Invoke(body);
                 break;
             case Cmd.S2C_ACCOUNT_LOGIN_RESP:
                 Append("[账号登录] " + body);
-                if (IsOk(body)) ShowChat(body);
+                if (IsOk(body)) ShowPet(body);
                 else if (loginErrorText != null) loginErrorText.text = "登录失败: " + body;
                 OnAccountLoginResult?.Invoke(body);
                 break;
@@ -447,8 +505,8 @@ public class GameClient : MonoBehaviour
                body.StartsWith("OK|", StringComparison.Ordinal);
     }
 
-    /// <summary>登录/注册成功后：隐藏登录页，显示聊天页。</summary>
-    private void ShowChat(string body)
+    /// <summary>登录/注册成功后：隐藏登录页，进入桌宠态（或旧 prefab 直接进聊天）。</summary>
+    private void ShowPet(string body)
     {
         if (loggedIn) return;
         loggedIn = true;
@@ -462,8 +520,62 @@ public class GameClient : MonoBehaviour
             chatUserText.text = "玩家: " + name + "   uid=" + uid;
         if (loginErrorText != null) loginErrorText.text = "";
         if (loginPanel != null) loginPanel.SetActive(false);
+
+        if (petPanel != null)
+        {
+            chatPanel.SetActive(false);
+            petPanel.SetActive(true);
+            idleFrameIndex = 0;
+            idleFrameTimer = 0f;
+            SetWindowMode(true);
+            OnEnterPetMode?.Invoke();
+            Append("[系统] 登录成功: " + name + "（双击桌宠打开聊天）");
+        }
+        else
+        {
+            if (chatPanel != null) chatPanel.SetActive(true);
+            Append("[系统] 登录成功: " + name);
+        }
+    }
+
+    /// <summary>双击桌宠 → 打开聊天窗口。</summary>
+    public void OpenChat()
+    {
+        if (!loggedIn) return;
+        if (petPanel != null) petPanel.SetActive(false);
         if (chatPanel != null) chatPanel.SetActive(true);
-        Append("[系统] 登录成功: " + name);
+        if (petPanel != null) SetWindowMode(false);
+        OnOpenChat?.Invoke();
+        Canvas.ForceUpdateCanvases();
+        if (chatScroll != null) chatScroll.verticalNormalizedPosition = 0f;
+    }
+
+    /// <summary>聊天页的「回到桌宠」按钮。</summary>
+    public void ShowPetAgain()
+    {
+        if (!loggedIn) return;
+        if (chatPanel != null) chatPanel.SetActive(false);
+        if (petPanel != null)
+        {
+            petPanel.SetActive(true);
+            SetWindowMode(true);
+            OnEnterPetMode?.Invoke();
+        }
+    }
+
+    /// <summary>切换桌宠小窗口 / 聊天大窗口。编辑器下不改窗口尺寸。</summary>
+    private void SetWindowMode(bool pet)
+    {
+#if !UNITY_EDITOR && UNITY_STANDALONE_WIN
+        if (canvasScaler != null)
+            canvasScaler.referenceResolution = pet ? new Vector2(360f, 400f) : new Vector2(1200f, 800f);
+        TransparentWindow tw = FindObjectOfType<TransparentWindow>();
+        if (tw != null)
+        {
+            tw.SetFrameless(pet);
+            tw.Resize(pet ? 360 : 900, pet ? 400 : 640);
+        }
+#endif
     }
 
     void Update()
@@ -487,6 +599,20 @@ public class GameClient : MonoBehaviour
             safeRoot.anchorMax = new Vector2(
                 Mathf.Clamp01((s.x + s.width) / Screen.width),
                 Mathf.Clamp01((s.y + s.height) / Screen.height));
+        }
+
+        // 桌宠待机序列帧
+        if (petPanel != null && petPanel.activeSelf && petImage != null &&
+            idleFrames != null && idleFrames.Length > 0)
+        {
+            idleFrameTimer += Time.deltaTime;
+            float interval = 1f / Mathf.Max(1f, idleFps);
+            while (idleFrameTimer >= interval)
+            {
+                idleFrameTimer -= interval;
+                idleFrameIndex = (idleFrameIndex + 1) % idleFrames.Length;
+                petImage.sprite = idleFrames[idleFrameIndex];
+            }
         }
 
         if (statusText != null)
@@ -537,6 +663,44 @@ public class GameClient : MonoBehaviour
         if (chatScroll != null) chatScroll.verticalNormalizedPosition = 0f;
     }
 
+    private void OnPetClick()
+    {
+        if (!loggedIn) return;
+        float now = Time.realtimeSinceStartup;
+
+        if (doubleClickOpensChat && now - lastPetTapTime <= doubleClickThreshold)
+        {
+            lastPetTapTime = -10f;
+            if (petFeedback != null) { StopCoroutine(petFeedback); petFeedback = null; }
+            OpenChat();
+            return;
+        }
+
+        lastPetTapTime = now;
+        if (reactOnClick && petImage != null)
+        {
+            if (petFeedback != null) StopCoroutine(petFeedback);
+            petFeedback = StartCoroutine(PetBounce());
+        }
+    }
+
+    private IEnumerator PetBounce()
+    {
+        RectTransform rt = petImage.rectTransform;
+        Vector3 original = rt.localScale;
+        const float duration = 0.18f;
+        float t = 0f;
+        while (t < duration)
+        {
+            t += Time.deltaTime;
+            float k = Mathf.Sin(Mathf.Clamp01(t / duration) * Mathf.PI);
+            rt.localScale = original * (1f + 0.08f * k);
+            yield return null;
+        }
+        rt.localScale = original;
+        petFeedback = null;
+    }
+
     private void OnRegisterClick()
     {
         if (userInput != null && passInput != null)
@@ -568,6 +732,11 @@ public class GameClient : MonoBehaviour
         Send(Cmd.C2S_PING, "");
     }
 
+    private void OnBackToPetClick()
+    {
+        ShowPetAgain();
+    }
+
     // ---------------------------------------------------------------- 字节工具
 
     private static void WriteU32LE(byte[] b, int off, uint v)
@@ -596,5 +765,20 @@ public class GameClient : MonoBehaviour
     private static ushort ReadU16LE(byte[] b, int off)
     {
         return (ushort)(b[off] | (b[off + 1] << 8));
+    }
+}
+
+/// <summary>
+/// 挂在桌宠 PetImage 上：按住宠物拖动即可移动整个窗口（Windows 独立包）。
+/// 与 Button 的点击互不冲突：拖动走 OnDrag，单击/双击仍由 Button.onClick 处理。
+/// </summary>
+public class PetDragHandler : MonoBehaviour, IDragHandler
+{
+    public void OnDrag(PointerEventData eventData)
+    {
+        TransparentWindow tw = FindObjectOfType<TransparentWindow>();
+        if (tw == null) return;
+        // UGUI 的 delta.y 向上为正，Windows 屏幕坐标向下为正，所以取反
+        tw.MoveBy(Mathf.RoundToInt(eventData.delta.x), Mathf.RoundToInt(-eventData.delta.y));
     }
 }
