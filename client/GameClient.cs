@@ -44,6 +44,12 @@ public class GameClient : MonoBehaviour
     [Tooltip("双击判定时间窗口（秒）")]
     public float doubleClickThreshold = 0.35f;
 
+    [Header("消息提醒")]
+    [Tooltip("桌宠态收到聊天消息时循环弹跳提醒，直到双击打开聊天查看")]
+    public bool bounceOnMessage = true;
+    [Tooltip("每轮弹跳之间的停顿（秒）")]
+    public float messageBounceInterval = 0.7f;
+
     // 与服务端 packet.h 保持一致
     public static class Cmd
     {
@@ -118,6 +124,8 @@ public class GameClient : MonoBehaviour
     private float idleFrameTimer;
     private float lastPetTapTime = -10f;
     private Coroutine petFeedback;
+    private Vector3 petBaseScale = Vector3.one;
+    private int unreadChatCount;   // 仅桌宠态收到、尚未在聊天页看过的消息数
 
     /// <summary>供外部读取当前连接状态文本。</summary>
     public string Status { get { return status; } }
@@ -188,6 +196,7 @@ public class GameClient : MonoBehaviour
         if (petPanel != null)
         {
             petImage = BindComp<Image>("SafeAreaRoot/PetPanel/PetImage", ref petOk);
+            if (petImage != null) petBaseScale = petImage.rectTransform.localScale;
             BindClick("SafeAreaRoot/PetPanel/PetImage", OnPetClick, ref petOk);
         }
         BindClick("SafeAreaRoot/ChatPanel/BackToPetButton", OnBackToPetClick, ref petOk);
@@ -462,6 +471,7 @@ public class GameClient : MonoBehaviour
                     string who = body.Substring(0, sep);
                     string text = body.Substring(sep + 1);
                     Append(who + ": " + text);
+                    NotifyPetNewMessage();
                     OnChat?.Invoke(who, text);
                 }
                 break;
@@ -542,6 +552,9 @@ public class GameClient : MonoBehaviour
     public void OpenChat()
     {
         if (!loggedIn) return;
+        // 打开聊天即视为已读：清掉未读计数并停止弹跳提醒
+        unreadChatCount = 0;
+        StopPetFeedback();
         if (petPanel != null) petPanel.SetActive(false);
         if (chatPanel != null) chatPanel.SetActive(true);
         if (petPanel != null) SetWindowMode(false);
@@ -671,33 +684,85 @@ public class GameClient : MonoBehaviour
         if (doubleClickOpensChat && now - lastPetTapTime <= doubleClickThreshold)
         {
             lastPetTapTime = -10f;
-            if (petFeedback != null) { StopCoroutine(petFeedback); petFeedback = null; }
             OpenChat();
             return;
         }
 
         lastPetTapTime = now;
-        if (reactOnClick && petImage != null)
+        // 有未读消息时由提醒循环接管弹跳，不再叠加单击反馈
+        if (reactOnClick && petImage != null && unreadChatCount == 0)
         {
-            if (petFeedback != null) StopCoroutine(petFeedback);
+            StopPetFeedback();
             petFeedback = StartCoroutine(PetBounce());
         }
+    }
+
+    /// <summary>桌宠态收到新消息：记一笔未读，启动循环弹跳。已在聊天页看过的不算。</summary>
+    private void NotifyPetNewMessage()
+    {
+        if (!bounceOnMessage) return;
+        if (petPanel == null || !petPanel.activeSelf || petImage == null) return;
+        unreadChatCount++;
+        if (petFeedback == null)
+            petFeedback = StartCoroutine(PetNotifyLoop());
+    }
+
+    /// <summary>未读期间持续弹跳；一旦打开聊天（未读清零）就退出。</summary>
+    private IEnumerator PetNotifyLoop()
+    {
+        RectTransform rt = petImage.rectTransform;
+        const float hopDuration = 0.2f;
+        float pause = Mathf.Max(0.05f, messageBounceInterval);
+
+        while (unreadChatCount > 0 && petPanel != null && petPanel.activeSelf)
+        {
+            // 一次弹跳
+            float t = 0f;
+            while (t < hopDuration && unreadChatCount > 0)
+            {
+                t += Time.deltaTime;
+                float k = Mathf.Sin(Mathf.Clamp01(t / hopDuration) * Mathf.PI);
+                rt.localScale = petBaseScale * (1f + 0.14f * k);
+                yield return null;
+            }
+            rt.localScale = petBaseScale;
+
+            // 停顿后再跳下一轮
+            float wait = 0f;
+            while (wait < pause && unreadChatCount > 0)
+            {
+                wait += Time.deltaTime;
+                yield return null;
+            }
+        }
+        rt.localScale = petBaseScale;
+        petFeedback = null;
+    }
+
+    /// <summary>停止当前弹跳协程并把宠物缩放回初始大小。</summary>
+    private void StopPetFeedback()
+    {
+        if (petFeedback != null)
+        {
+            StopCoroutine(petFeedback);
+            petFeedback = null;
+        }
+        if (petImage != null) petImage.rectTransform.localScale = petBaseScale;
     }
 
     private IEnumerator PetBounce()
     {
         RectTransform rt = petImage.rectTransform;
-        Vector3 original = rt.localScale;
         const float duration = 0.18f;
         float t = 0f;
         while (t < duration)
         {
             t += Time.deltaTime;
             float k = Mathf.Sin(Mathf.Clamp01(t / duration) * Mathf.PI);
-            rt.localScale = original * (1f + 0.08f * k);
+            rt.localScale = petBaseScale * (1f + 0.08f * k);
             yield return null;
         }
-        rt.localScale = original;
+        rt.localScale = petBaseScale;
         petFeedback = null;
     }
 
