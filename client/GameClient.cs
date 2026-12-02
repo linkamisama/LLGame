@@ -126,6 +126,7 @@ public class GameClient : MonoBehaviour
     private ScrollRect chatScroll;
     private Image chatBgImage;
     private Coroutine scrollCoroutine;
+    private Coroutine focusInputCoroutine;
     private const string ChatOpacityKey = "LLGame_ChatOpacity";
     private readonly List<string> lines = new List<string>();
     private const int MaxLines = 40;
@@ -588,6 +589,10 @@ public class GameClient : MonoBehaviour
         if (userInput != null)
             RememberAccount(userInput.text, passInput != null ? passInput.text : "");
         if (loginPanel != null) loginPanel.SetActive(false);
+        // 登录页输入框可能还持有键盘焦点：清掉，否则桌宠态按回车会触发旧输入框的提交
+        if (userInput != null) userInput.DeactivateInputField();
+        if (passInput != null) passInput.DeactivateInputField();
+        if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(null);
 
         if (petPanel != null)
         {
@@ -619,18 +624,89 @@ public class GameClient : MonoBehaviour
         if (petPanel != null) SetWindowMode(false, true);
         OnOpenChat?.Invoke();
         ScrollChatToBottom();
+        // 进聊天就默认把光标放进输入框，直接打字即可
+        FocusChatInput();
     }
 
-    /// <summary>聊天页的「回到桌宠」按钮。</summary>
+    /// <summary>收起聊天窗口回到桌宠。按钮 / ESC / 点聊天背景空白处都会走这里。</summary>
     public void ShowPetAgain()
     {
         if (!loggedIn) return;
-        if (chatPanel != null) chatPanel.SetActive(false);
+        if (chatPanel == null || !chatPanel.activeSelf) return;
+        if (focusInputCoroutine != null)
+        {
+            StopCoroutine(focusInputCoroutine);
+            focusInputCoroutine = null;
+        }
+        if (chatInput != null) chatInput.DeactivateInputField();
+        if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(null);
+        chatPanel.SetActive(false);
         if (petPanel != null)
         {
             petPanel.SetActive(true);
             SetWindowMode(true, true);
             OnEnterPetMode?.Invoke();
+        }
+    }
+
+    /// <summary>打开聊天后延迟一帧聚焦输入框：SetActive 当帧 InputField 还收不到键盘。</summary>
+    private void FocusChatInput()
+    {
+        if (focusInputCoroutine != null) StopCoroutine(focusInputCoroutine);
+        focusInputCoroutine = StartCoroutine(FocusChatInputRoutine());
+    }
+
+    private IEnumerator FocusChatInputRoutine()
+    {
+        yield return null;
+        if (chatInput == null || !chatInput.gameObject.activeInHierarchy)
+        {
+            focusInputCoroutine = null;
+            yield break;
+        }
+        chatInput.ActivateInputField();
+        chatInput.Select();
+        yield return null;
+        if (chatInput != null && chatInput.gameObject.activeInHierarchy)
+            chatInput.caretPosition = chatInput.text == null ? 0 : chatInput.text.Length;
+        focusInputCoroutine = null;
+    }
+
+    /// <summary>
+    /// 桌宠态回车打开聊天；聊天态 ESC 或点击聊天背景空白处收起。
+    /// 只把「背景空白」当空白：消息区、输入框、按钮都不误触。
+    /// </summary>
+    private void HandleChatShortcuts()
+    {
+        if (!loggedIn) return;
+
+        bool chatOpen = chatPanel != null && chatPanel.activeSelf;
+        bool petMode = petPanel != null && petPanel.activeSelf && !chatOpen;
+
+        // 桌宠态：回车直接打开聊天窗口
+        if (petMode && (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter)))
+        {
+            OpenChat();
+            return;
+        }
+
+        if (!chatOpen) return;
+
+        // 聊天态：ESC 收起
+        if (Input.GetKeyDown(KeyCode.Escape))
+        {
+            ShowPetAgain();
+            return;
+        }
+
+        // 聊天态：点到聊天面板自身的背景（空白区域）就收起
+        if (Input.GetMouseButtonDown(0) && EventSystem.current != null)
+        {
+            var pointer = new PointerEventData(EventSystem.current) { position = Input.mousePosition };
+            var hits = new List<RaycastResult>();
+            EventSystem.current.RaycastAll(pointer, hits);
+            if (hits.Count > 0 && hits[0].gameObject == chatPanel)
+                ShowPetAgain();
         }
     }
 
@@ -706,6 +782,9 @@ public class GameClient : MonoBehaviour
 
         PlaceTopLeft(root, "UserText", 8f, -4f, ChatWindowWidth - 80f, 22f, 14);
         PlaceTopLeft(root, "StatusText", 8f, -26f, ChatWindowWidth - 16f, 16f, 12);
+        // 这两行文字所在区域也算「空白」：让射线穿透到聊天背景，点它们同样收起窗口
+        SetRaycastTarget(root, "UserText", false);
+        SetRaycastTarget(root, "StatusText", false);
 
         RectTransform back = FindRt(root, "BackToPetButton");
         if (back != null)
@@ -749,6 +828,14 @@ public class GameClient : MonoBehaviour
     {
         Transform t = root.Find(name);
         if (t != null) t.gameObject.SetActive(value);
+    }
+
+    private static void SetRaycastTarget(Transform root, string name, bool value)
+    {
+        Transform t = root.Find(name);
+        if (t == null) return;
+        Graphic graphic = t.GetComponent<Graphic>();
+        if (graphic != null) graphic.raycastTarget = value;
     }
 
     private static void PlaceTopLeft(Transform root, string name, float x, float y, float width, float height, int fontSize)
@@ -895,6 +982,8 @@ public class GameClient : MonoBehaviour
             if (Mathf.Abs(delta) > 0.0001f)
                 ApplyChatOpacity(chatOpacity + delta, true);
         }
+
+        HandleChatShortcuts();
 
         if (petBubble != null && petBubble.activeSelf && Time.unscaledTime >= petBubbleHideAt)
             HidePetBubble(true);
