@@ -117,6 +117,7 @@ public class GameClient : MonoBehaviour
     private Text heartbeatText;
     private Text chatText;
     private ScrollRect chatScroll;
+    private Coroutine scrollCoroutine;
     private readonly List<string> lines = new List<string>();
     private const int MaxLines = 40;
 
@@ -197,6 +198,7 @@ public class GameClient : MonoBehaviour
         BindClick("SafeAreaRoot/LoginPanel/RegisterButton", OnRegisterClick, ref ok);
         BindClick("SafeAreaRoot/LoginPanel/LoginButton", OnLoginClick, ref ok);
         BindClick("SafeAreaRoot/ChatPanel/SendButton", OnSendClick, ref ok);
+        if (chatInput != null) chatInput.onSubmit.AddListener(OnSubmitChat);
         HideNode("SafeAreaRoot/ChatPanel/MoveButton");
         HideNode("SafeAreaRoot/ChatPanel/PingButton");
 
@@ -584,8 +586,7 @@ public class GameClient : MonoBehaviour
         if (chatPanel != null) chatPanel.SetActive(true);
         if (petPanel != null) SetWindowMode(false, true);
         OnOpenChat?.Invoke();
-        Canvas.ForceUpdateCanvases();
-        if (chatScroll != null) chatScroll.verticalNormalizedPosition = 0f;
+        ScrollChatToBottom();
     }
 
     /// <summary>聊天页的「回到桌宠」按钮。</summary>
@@ -894,8 +895,27 @@ public class GameClient : MonoBehaviour
         if (chatText == null) return;
 
         chatText.text = string.Join("\n", lines.ToArray());
+        ScrollChatToBottom();
+    }
+
+    /// <summary>滚到聊天最新一行。ContentSizeFitter 的高度下一帧才更新，必须延迟到帧末再滚。</summary>
+    private void ScrollChatToBottom()
+    {
+        if (chatScroll == null) return;
+        if (scrollCoroutine != null) StopCoroutine(scrollCoroutine);
+        scrollCoroutine = StartCoroutine(ScrollChatToBottomRoutine());
+    }
+
+    private System.Collections.IEnumerator ScrollChatToBottomRoutine()
+    {
+        // 等一帧让 ContentSizeFitter 按新文本重算高度，再滚到底部
+        yield return null;
         Canvas.ForceUpdateCanvases();
         if (chatScroll != null) chatScroll.verticalNormalizedPosition = 0f;
+        // 再等一帧兜底：某些布局在第二次重建后才稳定
+        yield return null;
+        if (chatScroll != null) chatScroll.verticalNormalizedPosition = 0f;
+        scrollCoroutine = null;
     }
 
     private void OnPetClick()
@@ -1080,11 +1100,25 @@ public class GameClient : MonoBehaviour
 
     private void OnSendClick()
     {
+        SendChatMessage();
+    }
+
+    /// <summary>InputField 回车提交（onSubmit）也走同一条发送逻辑。</summary>
+    private void OnSubmitChat(string text)
+    {
+        SendChatMessage();
+    }
+
+    private void SendChatMessage()
+    {
         if (chatInput == null) return;
         string msg = chatInput.text;
         if (string.IsNullOrEmpty(msg)) return;
         Send(Cmd.C2S_CHAT, msg);
         chatInput.text = "";
+        // 发送后保持输入框聚焦，方便连续回车发送
+        chatInput.ActivateInputField();
+        chatInput.Select();
     }
 
     private void OnBackToPetClick()
