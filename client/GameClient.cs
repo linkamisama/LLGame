@@ -61,10 +61,19 @@ public class GameClient : MonoBehaviour
     public bool resetChatOpacityOnStart;
 
     [Header("自动更新")]
-    [Tooltip("本地版本号。发版时这里和 GitHub Release 的 tag（去掉 v）同步递增")]
-    public string clientVersion = "1.0.2";
-    [Tooltip("启动时检查 GitHub Releases，有更新就后台下载，下载完提示重启")]
-    public bool checkForUpdatesOnStart = true;
+    // 版本号用常量而非序列化字段：场景里残留的旧值会让客户端一直误判为旧版本
+    private const string ClientVersion = "1.0.3";
+    private const string InternalFlagFileName = "internal.txt";
+    /// <summary>内网包目录里带 internal.txt，构建脚本生成；外网包没有，才检查更新。</summary>
+    private static bool IsInternalBuild
+    {
+        get { return File.Exists(Path.Combine(Application.dataPath, "..", InternalFlagFileName)); }
+    }
+    /// <summary>聊天栏显示用：内网包带 -internal 后缀，便于区分。</summary>
+    private static string DisplayVersion
+    {
+        get { return ClientVersion + (IsInternalBuild ? "-internal" : ""); }
+    }
 
     // 与服务端 packet.h 保持一致
     public static class Cmd
@@ -214,7 +223,7 @@ public class GameClient : MonoBehaviour
         ApplyChatOpacity(chatOpacity);
         BuildPetMenu();
         Connect();
-        if (checkForUpdatesOnStart) StartCoroutine(CheckUpdateRoutine());
+        if (!IsInternalBuild) StartCoroutine(CheckUpdateRoutine());
     }
 
     // ---------------------------------------------------------------- 宠物右键菜单
@@ -392,7 +401,7 @@ public class GameClient : MonoBehaviour
     /// </summary>
     private IEnumerator CheckUpdateRoutine()
     {
-        string local = NormalizeVersion(clientVersion);
+        string local = NormalizeVersion(ClientVersion);
         if (string.IsNullOrEmpty(local)) yield break;
 
         GithubRelease release = null;
@@ -1409,7 +1418,9 @@ public class GameClient : MonoBehaviour
             HidePetBubble(true);
 
         if (statusText != null)
-            statusText.text = "状态: " + status;
+            statusText.text = "状态: " + status + "  v" + DisplayVersion;
+        if (loginStatusText != null)
+            loginStatusText.text = "连接状态: " + status;
         if (loginStatusText != null)
             loginStatusText.text = "连接状态: " + status;
         if (heartbeatText != null)
