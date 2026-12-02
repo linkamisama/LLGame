@@ -51,6 +51,13 @@ public class GameClient : MonoBehaviour
     [Tooltip("每轮弹跳之间的停顿（秒）")]
     public float messageBounceInterval = 0.7f;
 
+    [Header("聊天窗口")]
+    [Tooltip("聊天窗口背景透明度（0.15=很透，1=不透明）。运行时按 [ ] 或 Ctrl+滚轮调整，自动记住")]
+    [Range(0.15f, 1f)]
+    public float chatOpacity = 0.82f;
+    [Tooltip("启动时不读取上次记住的透明度，始终用上面的默认值")]
+    public bool resetChatOpacityOnStart;
+
     // 与服务端 packet.h 保持一致
     public static class Cmd
     {
@@ -117,7 +124,9 @@ public class GameClient : MonoBehaviour
     private Text heartbeatText;
     private Text chatText;
     private ScrollRect chatScroll;
+    private Image chatBgImage;
     private Coroutine scrollCoroutine;
+    private const string ChatOpacityKey = "LLGame_ChatOpacity";
     private readonly List<string> lines = new List<string>();
     private const int MaxLines = 40;
 
@@ -153,7 +162,29 @@ public class GameClient : MonoBehaviour
 
     void Start()
     {
-        if (enabled) Connect();
+        if (!enabled) return;
+        // 读取上次记住的聊天窗口透明度
+        if (!resetChatOpacityOnStart && PlayerPrefs.HasKey(ChatOpacityKey))
+            chatOpacity = PlayerPrefs.GetFloat(ChatOpacityKey, chatOpacity);
+        ApplyChatOpacity(chatOpacity);
+        Connect();
+    }
+
+    /// <summary>把 chatOpacity 应用到聊天窗口背景，并记住设置。</summary>
+    private void ApplyChatOpacity(float value, bool save = false)
+    {
+        chatOpacity = Mathf.Clamp(value, 0.15f, 1f);
+        if (chatBgImage != null)
+        {
+            Color c = chatBgImage.color;
+            c.a = chatOpacity;
+            chatBgImage.color = c;
+        }
+        if (save)
+        {
+            PlayerPrefs.SetFloat(ChatOpacityKey, chatOpacity);
+            PlayerPrefs.Save();
+        }
     }
 
     // ---------------------------------------------------------------- prefab 绑定
@@ -194,6 +225,7 @@ public class GameClient : MonoBehaviour
         chatInput  = BindInput("SafeAreaRoot/ChatPanel/ChatInput", ref ok);
 
         chatScroll = BindComp<ScrollRect>("SafeAreaRoot/ChatPanel/ChatScroll", ref ok);
+        chatBgImage = chatPanel != null ? chatPanel.GetComponent<Image>() : null;
 
         BindClick("SafeAreaRoot/LoginPanel/RegisterButton", OnRegisterClick, ref ok);
         BindClick("SafeAreaRoot/LoginPanel/LoginButton", OnLoginClick, ref ok);
@@ -663,7 +695,8 @@ public class GameClient : MonoBehaviour
         Image chatBg = chatPanel.GetComponent<Image>();
         if (chatBg != null)
         {
-            chatBg.color = new Color(0.1f, 0.11f, 0.14f, 0.94f);
+            chatBgImage = chatBg;
+            chatBg.color = new Color(0.1f, 0.11f, 0.14f, chatOpacity);
             chatBg.raycastTarget = true;
         }
 
@@ -846,6 +879,21 @@ public class GameClient : MonoBehaviour
                     petImage.sprite = idleFrames[idleFrameIndex];
                 }
             }
+        }
+
+        // 聊天窗口透明度快捷键： [ 更透明 / ] 更不透明（每次 0.05），Ctrl+滚轮微调
+        if (chatPanel != null && chatPanel.activeSelf)
+        {
+            float delta = 0f;
+            if (Input.GetKeyDown(KeyCode.LeftBracket)) delta = -0.05f;
+            if (Input.GetKeyDown(KeyCode.RightBracket)) delta = 0.05f;
+            if (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl))
+            {
+                float wheel = Input.mouseScrollDelta.y;
+                if (Mathf.Abs(wheel) > 0.01f) delta = wheel * 0.05f;
+            }
+            if (Mathf.Abs(delta) > 0.0001f)
+                ApplyChatOpacity(chatOpacity + delta, true);
         }
 
         if (petBubble != null && petBubble.activeSelf && Time.unscaledTime >= petBubbleHideAt)
