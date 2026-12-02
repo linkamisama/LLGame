@@ -62,7 +62,7 @@ public class GameClient : MonoBehaviour
 
     [Header("自动更新")]
     // 版本号用常量而非序列化字段：场景里残留的旧值会让客户端一直误判为旧版本
-    private const string ClientVersion = "1.0.5";
+    private const string ClientVersion = "1.0.6";
     private const string InternalFlagFileName = "internal.txt";
     /// <summary>内网包目录里带 internal.txt，构建脚本生成；外网包没有，才检查更新。</summary>
     private static bool IsInternalBuild
@@ -724,9 +724,12 @@ public class GameClient : MonoBehaviour
         Color panelColor = light
             ? new Color(0.97f, 0.97f, 0.98f, chatOpacity)
             : new Color(0.1f, 0.11f, 0.14f, chatOpacity);
+
+        // 文字跟着整体透明度一起变（最低保留 0.4，避免完全看不见）
+        float textAlpha = Mathf.Lerp(0.4f, 1f, (chatOpacity - 0.15f) / 0.85f);
         Color fg = light
-            ? new Color(0.08f, 0.08f, 0.1f, 1f)
-            : new Color(0.92f, 0.93f, 0.96f, 1f);
+            ? new Color(0.08f, 0.08f, 0.1f, textAlpha)
+            : new Color(0.92f, 0.93f, 0.96f, textAlpha);
 
         if (chatBgImage != null) chatBgImage.color = panelColor;
 
@@ -755,7 +758,7 @@ public class GameClient : MonoBehaviour
             if (placeholder != null)
             {
                 Color pc = fg;
-                pc.a = 0.55f;
+                pc.a = textAlpha * 0.55f;
                 placeholder.color = pc;
             }
         }
@@ -808,14 +811,6 @@ public class GameClient : MonoBehaviour
         chatBgImage = chatPanel != null ? chatPanel.GetComponent<Image>() : null;
         chatScrollImage = chatScroll != null ? chatScroll.GetComponent<Image>() : null;
         chatInputImage = chatInput != null ? chatInput.GetComponent<Image>() : null;
-
-        // 透明底上文字要能看清：给消息文字加一圈描边（深底浅字、浅底深字都适用）
-        if (chatText != null && chatText.GetComponent<Outline>() == null)
-        {
-            Outline outline = chatText.gameObject.AddComponent<Outline>();
-            outline.effectColor = new Color(0f, 0f, 0f, 0.7f);
-            outline.effectDistance = new Vector2(1f, -1f);
-        }
 
         BindClick("SafeAreaRoot/LoginPanel/RegisterButton", OnRegisterClick, ref ok);
         BindClick("SafeAreaRoot/LoginPanel/LoginButton", OnLoginClick, ref ok);

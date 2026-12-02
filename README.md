@@ -5,11 +5,11 @@
 
 不想自己用 Unity 编译？直接去 [Releases](https://github.com/linkamisama/LLGame/releases) 下载现成的 Windows x64 客户端：
 
-- **最新版（外网）**：[v1.0.5 — LLClient_v1.0.5_win64.zip](https://github.com/linkamisama/LLGame/releases/download/v1.0.5/LLClient_v1.0.5_win64.zip)
+- **最新版（外网）**：[v1.0.6 — LLClient_v1.0.6_win64.zip](https://github.com/linkamisama/LLGame/releases/download/v1.0.6/LLClient_v1.0.6_win64.zip)
 - 外网包启动时自动检查 GitHub 新版本，后台下载完成后弹窗确认即可重启更新；内网包（目录含 `internal.txt`）不检查更新，聊天栏版本号带 `-internal` 后缀
 - 解压后双击 `LLClient.exe` 运行；客户端默认连接服务器 `106.52.75.214:9000`
 - 先注册/登录账号，登录后变成桌宠；双击宠物打开聊天，右键单击宠物弹出菜单（聊天栏透明度 / 关于 / 退出），选中菜单项才打开对应界面；右键双击宠物退出；聊天栏状态行显示版本号
-- 聊天窗口整体可调透明度（含中间消息区）；低于 45% 自动切换白底黑字保证可读，也可用 `[` `]` 或 Ctrl+滚轮调整
+- 聊天窗口整体可调透明度（含中间消息区和文字，文字同步淡化）；低于 45% 自动切换白底黑字，无描边，也可用 `[` `]` 或 Ctrl+滚轮调整
 - 程序图标为库洛米头部；包内已剔除构建日志和账号缓存，不含任何个人数据
 
 源码、Unity 工程和服务端部署见 [client](client/README.md) 与 [server](server/README.md)。
