@@ -54,7 +54,7 @@ public class GameClient : MonoBehaviour
     public float messageBounceInterval = 0.7f;
 
     [Header("聊天窗口")]
-    [Tooltip("聊天窗口背景透明度（0.15=很透，1=不透明）。运行时按 [ ] 或 Ctrl+滚轮调整，自动记住")]
+    [Tooltip("聊天窗口整体透明度（含背景、文字和按钮；0.15=很透，1=不透明）。运行时在设置面板或按 [ ] / Ctrl+滚轮调整，自动记住")]
     [Range(0.15f, 1f)]
     public float chatOpacity = 0.82f;
     [Tooltip("启动时不读取上次记住的透明度，始终用上面的默认值")]
@@ -62,7 +62,7 @@ public class GameClient : MonoBehaviour
 
     [Header("自动更新")]
     // 版本号用常量而非序列化字段：场景里残留的旧值会让客户端一直误判为旧版本
-    private const string ClientVersion = "1.0.6";
+    private const string ClientVersion = "1.0.7";
     private const string InternalFlagFileName = "internal.txt";
     /// <summary>内网包目录里带 internal.txt，构建脚本生成；外网包没有，才检查更新。</summary>
     private static bool IsInternalBuild
@@ -141,6 +141,7 @@ public class GameClient : MonoBehaviour
     private Text heartbeatText;
     private Text chatText;
     private ScrollRect chatScroll;
+    private CanvasGroup chatCanvasGroup;   // 统一控制整个聊天界面（含按钮）的透明度
     private Image chatBgImage;
     private Image chatScrollImage;   // ChatScroll 自带一张不透明底图，必须一起处理才能真正透明
     private Image chatInputImage;
@@ -150,10 +151,10 @@ public class GameClient : MonoBehaviour
 
     // 右键宠物弹出的菜单（Windows 风格：先列菜单项，选中才打开对应功能界面）
     private GameObject petMenu;
-    private GameObject opacityPanel;
+    private GameObject settingsPanel;
     private GameObject aboutPanel;
-    private Slider opacitySlider;
-    private Text opacityValueText;
+    private Slider settingsOpacitySlider;
+    private Text settingsOpacityValueText;
     private Text aboutText;
     private Coroutine menuOpenCoroutine;
 
@@ -239,7 +240,7 @@ public class GameClient : MonoBehaviour
         if (!loggedIn) return;
         if (petMenu != null && petMenu.activeSelf) return;
         if (chatPanel != null && chatPanel.activeSelf) return;
-        CloseOpacityPanel();
+        CloseSettingsPanel();
         CloseAboutPanel();
         if (menuOpenCoroutine != null) StopCoroutine(menuOpenCoroutine);
         menuOpenCoroutine = StartCoroutine(OpenPetMenuAfterDelay());
@@ -258,7 +259,7 @@ public class GameClient : MonoBehaviour
         yield return new WaitForSecondsRealtime(0.45f);
         menuOpenCoroutine = null;
         if (!loggedIn) yield break;
-        if (opacityPanel != null && opacityPanel.activeSelf) yield break;
+        if (settingsPanel != null && settingsPanel.activeSelf) yield break;
         if (aboutPanel != null && aboutPanel.activeSelf) yield break;
         if (petMenu == null) BuildPetMenu();
         if (petMenu == null) yield break;
@@ -274,23 +275,23 @@ public class GameClient : MonoBehaviour
         SetWindowMode(true, true);
     }
 
-    /// <summary>菜单项「聊天栏透明度…」：选中后才打开设置面板。</summary>
-    private void OpenOpacityPanel()
+    /// <summary>菜单项「设置…」：选中后才打开设置面板。</summary>
+    private void OpenSettingsPanel()
     {
         ClosePetMenu();
         CloseAboutPanel();
-        if (opacityPanel == null) BuildOpacityPanel();
-        if (opacityPanel == null) return;
-        opacitySlider.SetValueWithoutNotify(chatOpacity);
+        if (settingsPanel == null) BuildSettingsPanel();
+        if (settingsPanel == null) return;
+        if (settingsOpacitySlider != null) settingsOpacitySlider.SetValueWithoutNotify(chatOpacity);
         UpdateOpacityLabel();
-        opacityPanel.SetActive(true);
+        settingsPanel.SetActive(true);
         SetWindowMode(true, true);
     }
 
-    private void CloseOpacityPanel()
+    private void CloseSettingsPanel()
     {
-        if (opacityPanel == null || !opacityPanel.activeSelf) return;
-        opacityPanel.SetActive(false);
+        if (settingsPanel == null || !settingsPanel.activeSelf) return;
+        settingsPanel.SetActive(false);
         SetWindowMode(true, true);
     }
 
@@ -298,7 +299,7 @@ public class GameClient : MonoBehaviour
     private void OpenAboutPanel()
     {
         ClosePetMenu();
-        CloseOpacityPanel();
+        CloseSettingsPanel();
         if (aboutPanel == null) BuildAboutPanel();
         if (aboutPanel == null) return;
         if (aboutText != null)
@@ -319,8 +320,8 @@ public class GameClient : MonoBehaviour
 
     private void UpdateOpacityLabel()
     {
-        if (opacityValueText != null)
-            opacityValueText.text = Mathf.RoundToInt(chatOpacity * 100f) + "%";
+        if (settingsOpacityValueText != null)
+            settingsOpacityValueText.text = Mathf.RoundToInt(chatOpacity * 100f) + "%";
     }
 
     private static RectTransform CreateRect(Transform parent, string name)
@@ -439,35 +440,48 @@ public class GameClient : MonoBehaviour
         SetRect(title.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
             new Vector2(12f, -30f), new Vector2(-12f, -6f), new Vector2(0.5f, 1f));
 
-        CreateMenuItem(petMenu.transform, "OpacityItem", "聊天栏透明度…", 36f, 46f, OpenOpacityPanel);
+        CreateMenuItem(petMenu.transform, "SettingsItem", "设置…", 36f, 46f, OpenSettingsPanel);
         CreateMenuItem(petMenu.transform, "AboutItem", "关于…", 86f, 46f, OpenAboutPanel);
         CreateMenuItem(petMenu.transform, "QuitItem", "退出", 136f, 36f, Application.Quit);
         AssignMenuFont(petMenu);
         petMenu.SetActive(false);
 
-        BuildOpacityPanel();
+        BuildSettingsPanel();
         BuildAboutPanel();
     }
 
-    /// <summary>菜单项「聊天栏透明度…」对应的设置界面。</summary>
-    private void BuildOpacityPanel()
+    /// <summary>
+    /// 菜单项「设置…」对应的通用设置界面。
+    /// 以后新增设置项：在这个面板里按同样的行布局继续往下排即可。
+    /// </summary>
+    private void BuildSettingsPanel()
     {
-        if (opacityPanel != null || uiRoot == null) return;
-        GameObject go = CreateOverlayPanel("OpacityPanel");
-        opacityPanel = go;
+        if (settingsPanel != null || uiRoot == null) return;
+        GameObject go = CreateOverlayPanel("SettingsPanel");
+        settingsPanel = go;
 
-        Text title = CreateMenuText(go.transform, "Title", "聊天栏透明度", 16, TextAnchor.MiddleLeft);
+        Text title = CreateMenuText(go.transform, "Title", "设置", 17, TextAnchor.MiddleLeft);
         SetRect(title.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
-            new Vector2(10f, -32f), new Vector2(-60f, -6f), new Vector2(0.5f, 1f));
+            new Vector2(10f, -30f), new Vector2(-10f, -6f), new Vector2(0.5f, 1f));
 
-        opacityValueText = CreateMenuText(go.transform, "Value", chatOpacity.ToString("P0"), 15, TextAnchor.MiddleRight);
-        SetRect(opacityValueText.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
-            new Vector2(-56f, -32f), new Vector2(-10f, -6f), new Vector2(0.5f, 1f));
+        // 分组标题：以后可以继续加「通用」「消息」「快捷键」等分组
+        Text section = CreateMenuText(go.transform, "SectionUI", "界面", 11, TextAnchor.MiddleLeft);
+        section.color = new Color(0.62f, 0.66f, 0.74f, 1f);
+        SetRect(section.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
+            new Vector2(12f, -50f), new Vector2(-12f, -34f), new Vector2(0.5f, 1f));
+
+        Text label = CreateMenuText(go.transform, "OpacityLabel", "聊天栏透明度", 14, TextAnchor.MiddleLeft);
+        SetRect(label.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
+            new Vector2(12f, -74f), new Vector2(-60f, -54f), new Vector2(0.5f, 1f));
+
+        settingsOpacityValueText = CreateMenuText(go.transform, "Value", chatOpacity.ToString("P0"), 14, TextAnchor.MiddleRight);
+        SetRect(settingsOpacityValueText.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
+            new Vector2(-56f, -74f), new Vector2(-12f, -54f), new Vector2(0.5f, 1f));
 
         // Slider 根节点自带透明 Image 负责接收拖动
         Image sliderRoot = CreateImage(go.transform, "OpacitySlider", new Color(0f, 0f, 0f, 0f), true);
-        SetRect(sliderRoot.rectTransform, new Vector2(0f, 0.5f), new Vector2(1f, 0.5f),
-            new Vector2(14f, -6f), new Vector2(-14f, 26f), new Vector2(0.5f, 0.5f));
+        SetRect(sliderRoot.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
+            new Vector2(14f, -100f), new Vector2(-14f, -78f), new Vector2(0.5f, 1f));
         Slider slider = sliderRoot.gameObject.AddComponent<Slider>();
         slider.minValue = 0.15f;
         slider.maxValue = 1f;
@@ -489,7 +503,7 @@ public class GameClient : MonoBehaviour
         slider.fillRect = fill.rectTransform;
         slider.handleRect = handle.rectTransform;
         slider.targetGraphic = handle;
-        opacitySlider = slider;
+        settingsOpacitySlider = slider;
         slider.SetValueWithoutNotify(chatOpacity);
         slider.onValueChanged.AddListener(delegate (float value)
         {
@@ -497,11 +511,13 @@ public class GameClient : MonoBehaviour
             UpdateOpacityLabel();
         });
 
-        Text hint = CreateMenuText(go.transform, "Hint", "低于 45% 自动切换白底黑字\n也可按 [ ] 或 Ctrl+滚轮调整", 12, TextAnchor.MiddleCenter);
-        SetRect(hint.rectTransform, new Vector2(0f, 0.5f), new Vector2(1f, 0.5f),
-            new Vector2(10f, -46f), new Vector2(-10f, -8f), new Vector2(0.5f, 0.5f));
+        Text hint = CreateMenuText(go.transform, "Hint", "整个聊天界面（含按钮）一起变透明\n低于 45% 自动白底黑字", 11, TextAnchor.UpperLeft);
+        hint.color = new Color(0.68f, 0.71f, 0.78f, 1f);
+        hint.horizontalOverflow = HorizontalWrapMode.Wrap;
+        SetRect(hint.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
+            new Vector2(12f, -138f), new Vector2(-12f, -104f), new Vector2(0.5f, 1f));
 
-        CreatePanelCloseButton(go.transform).onClick.AddListener(CloseOpacityPanel);
+        CreatePanelCloseButton(go.transform).onClick.AddListener(CloseSettingsPanel);
         AssignMenuFont(go);
         go.SetActive(false);
     }
@@ -714,23 +730,29 @@ public class GameClient : MonoBehaviour
             "} catch { Add-Content -LiteralPath " + q(log) + " -Value ('error ' + $_.Exception.Message) }";
     }
 
-    /// <summary>把 chatOpacity 应用到聊天窗口背景，并记住设置。</summary>
+    /// <summary>把 chatOpacity 应用到整个聊天界面（CanvasGroup 统管），并记住设置。</summary>
     private void ApplyChatOpacity(float value, bool save = false)
     {
         chatOpacity = Mathf.Clamp(value, 0.15f, 1f);
 
+        // 统一透明度：背景、文字、输入框、发送/收起按钮全部一起淡，不再各管各的
+        if (chatCanvasGroup != null)
+        {
+            chatCanvasGroup.alpha = chatOpacity;
+            chatCanvasGroup.interactable = true;
+            chatCanvasGroup.blocksRaycasts = true;
+        }
+
         // 透明度很低时桌面本身可能是浅色，自动切成白底黑字，保证还能看清
         bool light = chatOpacity < 0.45f;
         Color panelColor = light
-            ? new Color(0.97f, 0.97f, 0.98f, chatOpacity)
-            : new Color(0.1f, 0.11f, 0.14f, chatOpacity);
-
-        // 文字跟着整体透明度一起变（最低保留 0.4，避免完全看不见）
-        float textAlpha = Mathf.Lerp(0.4f, 1f, (chatOpacity - 0.15f) / 0.85f);
+            ? new Color(0.97f, 0.97f, 0.98f, 1f)
+            : new Color(0.1f, 0.11f, 0.14f, 1f);
         Color fg = light
-            ? new Color(0.08f, 0.08f, 0.1f, textAlpha)
-            : new Color(0.92f, 0.93f, 0.96f, textAlpha);
+            ? new Color(0.08f, 0.08f, 0.1f, 1f)
+            : new Color(0.92f, 0.93f, 0.96f, 1f);
 
+        // 各元素自身的 alpha 保持 1，最终透明度统一由 ChatPanel 的 CanvasGroup 决定
         if (chatBgImage != null) chatBgImage.color = panelColor;
 
         // 中间消息区自带的实心底图是「调不透明」的元凶：直接全透明，由 ChatPanel 统一提供底色
@@ -742,11 +764,7 @@ public class GameClient : MonoBehaviour
         }
 
         if (chatInputImage != null)
-        {
-            Color c = light ? new Color(0.93f, 0.94f, 0.96f, 1f) : new Color(0.09f, 0.1f, 0.13f, 1f);
-            c.a = Mathf.Max(0.6f, chatOpacity);
-            chatInputImage.color = c;
-        }
+            chatInputImage.color = light ? new Color(0.93f, 0.94f, 0.96f, 1f) : new Color(0.09f, 0.1f, 0.13f, 1f);
 
         if (chatText != null) chatText.color = fg;
         if (chatUserText != null) chatUserText.color = fg;
@@ -758,7 +776,7 @@ public class GameClient : MonoBehaviour
             if (placeholder != null)
             {
                 Color pc = fg;
-                pc.a = textAlpha * 0.55f;
+                pc.a = 0.55f;
                 placeholder.color = pc;
             }
         }
@@ -811,6 +829,13 @@ public class GameClient : MonoBehaviour
         chatBgImage = chatPanel != null ? chatPanel.GetComponent<Image>() : null;
         chatScrollImage = chatScroll != null ? chatScroll.GetComponent<Image>() : null;
         chatInputImage = chatInput != null ? chatInput.GetComponent<Image>() : null;
+
+        // 聊天界面统一用 CanvasGroup 控透明度：背景、文字、输入框、按钮一起淡入淡出
+        if (chatPanel != null)
+        {
+            chatCanvasGroup = chatPanel.GetComponent<CanvasGroup>();
+            if (chatCanvasGroup == null) chatCanvasGroup = chatPanel.AddComponent<CanvasGroup>();
+        }
 
         BindClick("SafeAreaRoot/LoginPanel/RegisterButton", OnRegisterClick, ref ok);
         BindClick("SafeAreaRoot/LoginPanel/LoginButton", OnLoginClick, ref ok);
@@ -1200,7 +1225,7 @@ public class GameClient : MonoBehaviour
     {
         if (!loggedIn) return;
         ClosePetMenu();
-        CloseOpacityPanel();
+        CloseSettingsPanel();
         CloseAboutPanel();
         // 打开聊天即视为已读：清掉未读计数并停止弹跳提醒
         unreadChatCount = 0;
@@ -1269,11 +1294,11 @@ public class GameClient : MonoBehaviour
 
         // 菜单/设置面板开着时：ESC 或点面板外关闭；此时不响应回车打开聊天
         bool menuOn = petMenu != null && petMenu.activeSelf;
-        bool opacityOn = opacityPanel != null && opacityPanel.activeSelf;
+        bool settingsOn = settingsPanel != null && settingsPanel.activeSelf;
         bool aboutOn = aboutPanel != null && aboutPanel.activeSelf;
-        if (menuOn || opacityOn || aboutOn)
+        if (menuOn || settingsOn || aboutOn)
         {
-            GameObject overlay = opacityOn ? opacityPanel : (aboutOn ? aboutPanel : petMenu);
+            GameObject overlay = settingsOn ? settingsPanel : (aboutOn ? aboutPanel : petMenu);
             bool outside = false;
             if (Input.GetMouseButtonDown(0))
             {
@@ -1282,7 +1307,7 @@ public class GameClient : MonoBehaviour
             }
             if (Input.GetKeyDown(KeyCode.Escape) || outside)
             {
-                if (opacityOn) CloseOpacityPanel();
+                if (settingsOn) CloseSettingsPanel();
                 else if (aboutOn) CloseAboutPanel();
                 else ClosePetMenu();
             }
@@ -1333,7 +1358,7 @@ public class GameClient : MonoBehaviour
         LayoutPetChrome(petOnly);
         LayoutBubble();
         bool menuOn = (petMenu != null && petMenu.activeSelf)
-            || (opacityPanel != null && opacityPanel.activeSelf)
+            || (settingsPanel != null && settingsPanel.activeSelf)
             || (aboutPanel != null && aboutPanel.activeSelf);
         bool bubbleOn = petOnly && petBubble != null && petBubble.activeSelf;
 #if !UNITY_EDITOR && UNITY_STANDALONE_WIN
