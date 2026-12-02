@@ -3,10 +3,12 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.Networking;
 using UnityEngine.UI;
 
 /// <summary>
@@ -57,6 +59,12 @@ public class GameClient : MonoBehaviour
     public float chatOpacity = 0.82f;
     [Tooltip("启动时不读取上次记住的透明度，始终用上面的默认值")]
     public bool resetChatOpacityOnStart;
+
+    [Header("自动更新")]
+    [Tooltip("本地版本号。发版时这里和 GitHub Release 的 tag（去掉 v）同步递增")]
+    public string clientVersion = "1.0.1";
+    [Tooltip("启动时检查 GitHub Releases，有更新就后台下载，下载完提示重启")]
+    public bool checkForUpdatesOnStart = true;
 
     // 与服务端 packet.h 保持一致
     public static class Cmd
@@ -128,6 +136,36 @@ public class GameClient : MonoBehaviour
     private Coroutine scrollCoroutine;
     private Coroutine focusInputCoroutine;
     private const string ChatOpacityKey = "LLGame_ChatOpacity";
+
+    // ---------------------------------------------------------------- 自动更新
+    private const string LatestReleaseApi = "https://api.github.com/repos/linkamisama/LLGame/releases/latest";
+    private const string UpdateTagKey = "LLGame.UpdateTag";
+    private const string UpdateZipName = "update.zip";
+
+    [Serializable]
+    private class GithubRelease
+    {
+        public string tag_name;
+        public GithubAsset[] assets;
+    }
+
+    [Serializable]
+    private class GithubAsset
+    {
+        public string name;
+        public string browser_download_url;
+        public long size;
+    }
+
+    private string UpdateDirectory { get { return Path.Combine(Application.persistentDataPath, "LLGameUpdate"); } }
+    private string UpdateZipPath { get { return Path.Combine(UpdateDirectory, UpdateZipName); } }
+    private string UpdateLogPath { get { return Path.Combine(UpdateDirectory, "update.log"); } }
+
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
+#endif
+
     private readonly List<string> lines = new List<string>();
     private const int MaxLines = 40;
 
@@ -169,6 +207,194 @@ public class GameClient : MonoBehaviour
             chatOpacity = PlayerPrefs.GetFloat(ChatOpacityKey, chatOpacity);
         ApplyChatOpacity(chatOpacity);
         Connect();
+        if (checkForUpdatesOnStart) StartCoroutine(CheckUpdateRoutine());
+    }
+
+    // ---------------------------------------------------------------- 自动更新
+
+    /// <summary>
+    /// 启动时静默检查 GitHub 最新 Release：版本更高就后台下载 win64 zip，
+    /// 下载完弹窗让用户确认，确认后拉起内联 PowerShell 脚本替换文件并重启。
+    /// 网络失败一律静默跳过，不影响正常登录聊天。
+    /// </summary>
+    private IEnumerator CheckUpdateRoutine()
+    {
+        string local = NormalizeVersion(clientVersion);
+        if (string.IsNullOrEmpty(local)) yield break;
+
+        GithubRelease release = null;
+        using (var req = UnityWebRequest.Get(LatestReleaseApi))
+        {
+            req.timeout = 10;
+            req.SetRequestHeader("User-Agent", "LLGame-Unity-Client");
+            req.SetRequestHeader("Accept", "application/vnd.github+json");
+            yield return req.SendWebRequest();
+            if (req.result != UnityWebRequest.Result.Success)
+            {
+                Debug.LogWarning("[Update] 检查版本失败: " + req.error);
+                yield break;
+            }
+            try { release = JsonUtility.FromJson<GithubRelease>(req.downloadHandler.text); }
+            catch (Exception e) { Debug.LogWarning("[Update] 解析版本失败: " + e.Message); yield break; }
+        }
+
+        if (release == null || string.IsNullOrEmpty(release.tag_name)) yield break;
+        string remote = NormalizeVersion(release.tag_name);
+        if (string.IsNullOrEmpty(remote)) yield break;
+        if (CompareVersion(remote, local) <= 0) yield break;
+
+        string url = FindWindowsAssetUrl(release);
+        if (string.IsNullOrEmpty(url))
+        {
+            Debug.LogWarning("[Update] 新版本 " + remote + " 没有找到 Windows 客户端附件");
+            yield break;
+        }
+
+        if (PlayerPrefs.GetString(UpdateTagKey, "") != remote || !IsDownloadedZipValid())
+        {
+            Directory.CreateDirectory(UpdateDirectory);
+            using (var dl = UnityWebRequest.Get(url))
+            {
+                dl.timeout = 300;
+                dl.downloadHandler = new DownloadHandlerFile(UpdateZipPath);
+                yield return dl.SendWebRequest();
+                if (dl.result != UnityWebRequest.Result.Success)
+                {
+                    Debug.LogWarning("[Update] 下载失败: " + dl.error);
+                    yield break;
+                }
+            }
+            if (!IsDownloadedZipValid())
+            {
+                Debug.LogWarning("[Update] 下载文件校验失败");
+                yield break;
+            }
+            PlayerPrefs.SetString(UpdateTagKey, remote);
+            PlayerPrefs.Save();
+        }
+
+        if (AskRestartForUpdate("发现新版本 v" + remote + "，已下载完成。\n是否立即重启并更新？"))
+            ApplyUpdateAndRestart();
+    }
+
+    private static string NormalizeVersion(string v)
+    {
+        if (string.IsNullOrEmpty(v)) return "";
+        v = v.Trim();
+        if (v.StartsWith("v", StringComparison.OrdinalIgnoreCase)) v = v.Substring(1);
+        return v;
+    }
+
+    /// <summary>比较 1.0.1 / v1.2 这类版本号，返回 1 表示 a 更新。</summary>
+    private static int CompareVersion(string a, string b)
+    {
+        int[] pa = ParseVersion(a);
+        int[] pb = ParseVersion(b);
+        int n = Mathf.Max(pa.Length, pb.Length);
+        for (int i = 0; i < n; i++)
+        {
+            int x = i < pa.Length ? pa[i] : 0;
+            int y = i < pb.Length ? pb[i] : 0;
+            if (x != y) return x > y ? 1 : -1;
+        }
+        return 0;
+    }
+
+    private static int[] ParseVersion(string v)
+    {
+        string[] parts = v.Split(new[] { '.', '-', '+' }, StringSplitOptions.RemoveEmptyEntries);
+        var nums = new List<int>();
+        for (int i = 0; i < parts.Length; i++)
+        {
+            int num;
+            if (int.TryParse(parts[i], out num)) nums.Add(num);
+        }
+        return nums.ToArray();
+    }
+
+    private static string FindWindowsAssetUrl(GithubRelease release)
+    {
+        if (release.assets == null) return "";
+        for (int i = 0; i < release.assets.Length; i++)
+        {
+            GithubAsset a = release.assets[i];
+            if (a != null && !string.IsNullOrEmpty(a.browser_download_url) && a.name != null &&
+                a.name.IndexOf("win64", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                a.name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                return a.browser_download_url;
+        }
+        return "";
+    }
+
+    private bool IsDownloadedZipValid()
+    {
+        try
+        {
+            if (!File.Exists(UpdateZipPath)) return false;
+            if (new FileInfo(UpdateZipPath).Length < 1024 * 1024) return false;
+            using (var fs = File.OpenRead(UpdateZipPath))
+                return fs.ReadByte() == 0x50 && fs.ReadByte() == 0x4B; // PK
+        }
+        catch { return false; }
+    }
+
+    private static bool AskRestartForUpdate(string message)
+    {
+#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
+        const uint MB_YESNO = 0x0004;
+        const uint MB_ICONQUESTION = 0x0020;
+        const uint MB_TOPMOST = 0x00040000;
+        return MessageBoxW(IntPtr.Zero, message, "LLGame 更新", MB_YESNO | MB_ICONQUESTION | MB_TOPMOST) == 6; // IDYES
+#else
+        Debug.Log("[Update] " + message);
+        return false;
+#endif
+    }
+
+    private void ApplyUpdateAndRestart()
+    {
+        if (!IsDownloadedZipValid()) return;
+        string app = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "LLClient.exe"));
+        string dir = Path.GetDirectoryName(app);
+        string ps = BuildUpdateScript(System.Diagnostics.Process.GetCurrentProcess().Id, app, dir, UpdateZipPath, UpdateLogPath);
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = "powershell.exe",
+                Arguments = "-NoProfile -ExecutionPolicy Bypass -Command " + "\"" + ps.Replace("\"", "\\\"") + "\"",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WorkingDirectory = dir
+            };
+            System.Diagnostics.Process.Start(psi);
+            Application.Quit();
+        }
+        catch (Exception e)
+        {
+            Debug.LogError("[Update] 启动更新程序失败: " + e);
+        }
+    }
+
+    /// <summary>内联 PowerShell：等主程序退出 → 解压 → 覆盖 → 删除临时包 → 重启。无需额外 updater 文件。</summary>
+    private static string BuildUpdateScript(int pid, string app, string dir, string zip, string log)
+    {
+        Func<string, string> q = s => "'" + (s ?? "").Replace("'", "''") + "'";
+        return "$ErrorActionPreference='Stop';" +
+            "try {" +
+            "Add-Content -LiteralPath " + q(log) + " -Value ('start ' + (Get-Date));" +
+            "while (Get-Process -Id " + pid + " -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 200 };" +
+            "$tmp=Join-Path $env:TEMP 'llgame_update_extract';" +
+            "if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force };" +
+            "Expand-Archive -LiteralPath " + q(zip) + " -DestinationPath $tmp -Force;" +
+            "$src=Join-Path $tmp 'LLClient';" +
+            "if (-not (Test-Path -LiteralPath $src)) { throw 'zip 内没有 LLClient 目录' };" +
+            "Copy-Item -Path (Join-Path $src '*') -Destination " + q(dir) + " -Recurse -Force;" +
+            "Remove-Item -LiteralPath $tmp -Recurse -Force;" +
+            "Remove-Item -LiteralPath " + q(zip) + " -Force;" +
+            "Add-Content -LiteralPath " + q(log) + " -Value ('done ' + (Get-Date));" +
+            "Start-Process -FilePath " + q(app) + ";" +
+            "} catch { Add-Content -LiteralPath " + q(log) + " -Value ('error ' + $_.Exception.Message) }";
     }
 
     /// <summary>把 chatOpacity 应用到聊天窗口背景，并记住设置。</summary>
