@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Net.Sockets;
 using System.Text;
 using System.Threading;
@@ -43,6 +44,12 @@ public class GameClient : MonoBehaviour
     public bool reactOnClick = true;
     [Tooltip("双击判定时间窗口（秒）")]
     public float doubleClickThreshold = 0.35f;
+
+    [Header("消息提醒")]
+    [Tooltip("桌宠态收到新消息时，在宠物头顶弹出气泡")]
+    public bool bounceOnMessage = true;
+    [Tooltip("每轮弹跳之间的停顿（秒）")]
+    public float messageBounceInterval = 0.7f;
 
     // 与服务端 packet.h 保持一致
     public static class Cmd
@@ -116,8 +123,19 @@ public class GameClient : MonoBehaviour
     // 桌宠动画 / 交互状态
     private int idleFrameIndex;
     private float idleFrameTimer;
+    private Sprite[] typingFrames;
+    private int typingFrameIndex;
+    private float typingFrameTimer;
+    private float typingUntil;
+    private bool typingPose;
     private float lastPetTapTime = -10f;
     private Coroutine petFeedback;
+    private Vector3 petBaseScale = Vector3.one;
+    private int unreadChatCount;   // 仅桌宠态收到、尚未在聊天页看过的消息数
+    private GameObject petBubble;
+    private Text petBubbleText;
+    private float petBubbleHideAt;
+    private SavedAccountFile rememberedAccounts;
 
     /// <summary>供外部读取当前连接状态文本。</summary>
     public string Status { get { return status; } }
@@ -179,8 +197,8 @@ public class GameClient : MonoBehaviour
         BindClick("SafeAreaRoot/LoginPanel/RegisterButton", OnRegisterClick, ref ok);
         BindClick("SafeAreaRoot/LoginPanel/LoginButton", OnLoginClick, ref ok);
         BindClick("SafeAreaRoot/ChatPanel/SendButton", OnSendClick, ref ok);
-        BindClick("SafeAreaRoot/ChatPanel/MoveButton", OnMoveClick, ref ok);
-        BindClick("SafeAreaRoot/ChatPanel/PingButton", OnPingClick, ref ok);
+        HideNode("SafeAreaRoot/ChatPanel/MoveButton");
+        HideNode("SafeAreaRoot/ChatPanel/PingButton");
 
         // 桌宠节点是可选的：旧 prefab 没有也能正常用（登录后直接进聊天）
         bool petOk = true;
@@ -188,6 +206,7 @@ public class GameClient : MonoBehaviour
         if (petPanel != null)
         {
             petImage = BindComp<Image>("SafeAreaRoot/PetPanel/PetImage", ref petOk);
+            if (petImage != null) petBaseScale = petImage.rectTransform.localScale;
             BindClick("SafeAreaRoot/PetPanel/PetImage", OnPetClick, ref petOk);
         }
         BindClick("SafeAreaRoot/ChatPanel/BackToPetButton", OnBackToPetClick, ref petOk);
@@ -196,6 +215,10 @@ public class GameClient : MonoBehaviour
             Debug.LogWarning("[GameClient] 桌宠节点不完整，将退回旧行为：登录后直接打开聊天页。");
 
         LoadIdleFrames();
+        LoadTypingFrames();
+        LoadRememberedAccount();
+        if (userInput != null)
+            userInput.onEndEdit.AddListener(OnRememberedUserEdited);
 
         if (!ok) return false;
 
@@ -219,6 +242,13 @@ public class GameClient : MonoBehaviour
         {
             Debug.LogWarning("[GameClient] 待机序列帧为空，桌宠不会动。运行 LLGame > Build UI Prefabs 可自动绑定，或手动拖 8 张 idle_*.png 到 idleFrames。");
         }
+    }
+
+    private void LoadTypingFrames()
+    {
+        typingFrames = Resources.LoadAll<Sprite>("Kuromi/Typing");
+        if (typingFrames == null || typingFrames.Length == 0) return;
+        Array.Sort(typingFrames, (a, b) => string.Compare(a.name, b.name, StringComparison.Ordinal));
     }
 
     private Transform Find(string path, ref bool ok)
@@ -462,6 +492,7 @@ public class GameClient : MonoBehaviour
                     string who = body.Substring(0, sep);
                     string text = body.Substring(sep + 1);
                     Append(who + ": " + text);
+                    NotifyPetNewMessage(who, text);
                     OnChat?.Invoke(who, text);
                 }
                 break;
@@ -489,6 +520,7 @@ public class GameClient : MonoBehaviour
                 break;
             case Cmd.S2C_NOTIFY:
                 Append("[系统] " + body);
+                NotifyPetNewMessage("系统", body);
                 OnNotice?.Invoke(body);
                 break;
             case Cmd.S2C_PONG:
@@ -519,6 +551,8 @@ public class GameClient : MonoBehaviour
         if (chatUserText != null)
             chatUserText.text = "玩家: " + name + "   uid=" + uid;
         if (loginErrorText != null) loginErrorText.text = "";
+        if (userInput != null)
+            RememberAccount(userInput.text, passInput != null ? passInput.text : "");
         if (loginPanel != null) loginPanel.SetActive(false);
 
         if (petPanel != null)
@@ -527,7 +561,7 @@ public class GameClient : MonoBehaviour
             petPanel.SetActive(true);
             idleFrameIndex = 0;
             idleFrameTimer = 0f;
-            SetWindowMode(true);
+            SetWindowMode(true, false);
             OnEnterPetMode?.Invoke();
             Append("[系统] 登录成功: " + name + "（双击桌宠打开聊天）");
         }
@@ -542,9 +576,13 @@ public class GameClient : MonoBehaviour
     public void OpenChat()
     {
         if (!loggedIn) return;
-        if (petPanel != null) petPanel.SetActive(false);
+        // 打开聊天即视为已读：清掉未读计数并停止弹跳提醒
+        unreadChatCount = 0;
+        StopPetFeedback();
+        HidePetBubble(false);
+        if (petPanel != null) petPanel.SetActive(true);
         if (chatPanel != null) chatPanel.SetActive(true);
-        if (petPanel != null) SetWindowMode(false);
+        if (petPanel != null) SetWindowMode(false, true);
         OnOpenChat?.Invoke();
         Canvas.ForceUpdateCanvases();
         if (chatScroll != null) chatScroll.verticalNormalizedPosition = 0f;
@@ -558,24 +596,185 @@ public class GameClient : MonoBehaviour
         if (petPanel != null)
         {
             petPanel.SetActive(true);
-            SetWindowMode(true);
+            SetWindowMode(true, true);
             OnEnterPetMode?.Invoke();
         }
     }
 
-    /// <summary>切换桌宠小窗口 / 聊天大窗口。编辑器下不改窗口尺寸。</summary>
-    private void SetWindowMode(bool pet)
+    // 桌宠是上一档 270×300 的一半。聊天是贴在宠物头顶的小条，不另开大窗口。
+    const float PetWindowWidth = 135f;
+    const float PetWindowHeight = 150f;
+    const float ChatWindowWidth = 260f;
+    const float ChatStripHeight = 190f;
+    const float BubbleWidth = 220f;
+    const float BubbleHeight = 78f;
+
+    /// <summary>桌宠小窗，或在宠物头顶展开聊天条。编辑器里只改布局，不改系统窗口。</summary>
+    private void SetWindowMode(bool petOnly, bool keepBottom)
     {
+        LayoutPetChrome(petOnly);
+        LayoutBubble();
+        bool bubbleOn = petOnly && petBubble != null && petBubble.activeSelf;
 #if !UNITY_EDITOR && UNITY_STANDALONE_WIN
+        float width = !petOnly ? ChatWindowWidth : (bubbleOn ? BubbleWidth : PetWindowWidth);
+        float height = !petOnly
+            ? PetWindowHeight + ChatStripHeight
+            : (bubbleOn ? PetWindowHeight + BubbleHeight : PetWindowHeight);
         if (canvasScaler != null)
-            canvasScaler.referenceResolution = pet ? new Vector2(360f, 400f) : new Vector2(1200f, 800f);
+            canvasScaler.referenceResolution = new Vector2(width, height);
         TransparentWindow tw = FindObjectOfType<TransparentWindow>();
         if (tw != null)
         {
-            tw.SetFrameless(pet);
-            tw.Resize(pet ? 360 : 900, pet ? 400 : 640);
+            tw.SetFrameless(true);
+            tw.Resize(Mathf.RoundToInt(width), Mathf.RoundToInt(height), keepBottom);
         }
 #endif
+    }
+
+    /// <summary>宠物钉在窗口底部；聊天条占宠物上方的区域。</summary>
+    private void LayoutPetChrome(bool petOnly)
+    {
+        if (petPanel != null)
+        {
+            RectTransform rt = petPanel.GetComponent<RectTransform>();
+            rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0f);
+            rt.pivot = new Vector2(0.5f, 0f);
+            rt.anchoredPosition = Vector2.zero;
+            rt.sizeDelta = new Vector2(PetWindowWidth, PetWindowHeight);
+        }
+        if (petImage != null)
+        {
+            RectTransform rt = petImage.rectTransform;
+            rt.anchorMin = new Vector2(0.02f, 0.02f);
+            rt.anchorMax = new Vector2(0.98f, 0.98f);
+            rt.offsetMin = Vector2.zero;
+            rt.offsetMax = Vector2.zero;
+        }
+        if (petOnly || chatPanel == null) return;
+
+        RectTransform chatRt = chatPanel.GetComponent<RectTransform>();
+        chatRt.anchorMin = Vector2.zero;
+        chatRt.anchorMax = Vector2.one;
+        chatRt.pivot = new Vector2(0.5f, 0.5f);
+        chatRt.offsetMin = new Vector2(0f, PetWindowHeight);
+        chatRt.offsetMax = Vector2.zero;
+
+        Image chatBg = chatPanel.GetComponent<Image>();
+        if (chatBg != null)
+        {
+            chatBg.color = new Color(0.1f, 0.11f, 0.14f, 0.94f);
+            chatBg.raycastTarget = true;
+        }
+
+        Transform root = chatPanel.transform;
+        SetActive(root, "TopBar", false);
+        SetActive(root, "HeartbeatText", false);
+
+        PlaceTopLeft(root, "UserText", 8f, -4f, ChatWindowWidth - 80f, 22f, 14);
+        PlaceTopLeft(root, "StatusText", 8f, -26f, ChatWindowWidth - 16f, 16f, 12);
+
+        RectTransform back = FindRt(root, "BackToPetButton");
+        if (back != null)
+        {
+            back.gameObject.SetActive(true);
+            back.anchorMin = back.anchorMax = new Vector2(1f, 1f);
+            back.pivot = new Vector2(1f, 1f);
+            back.anchoredPosition = new Vector2(-6f, -4f);
+            back.sizeDelta = new Vector2(60f, 24f);
+            Text label = back.GetComponentInChildren<Text>();
+            if (label != null)
+            {
+                label.text = "收起";
+                label.fontSize = 14;
+            }
+        }
+
+        RectTransform scroll = chatScroll != null ? chatScroll.GetComponent<RectTransform>() : FindRt(root, "ChatScroll");
+        if (scroll != null)
+        {
+            scroll.anchorMin = Vector2.zero;
+            scroll.anchorMax = Vector2.one;
+            scroll.offsetMin = new Vector2(6f, 40f);
+            scroll.offsetMax = new Vector2(-6f, -44f);
+        }
+        if (chatText != null) chatText.fontSize = 14;
+
+        PlaceBottomLeft(root, "ChatInput", 6f, 6f, ChatWindowWidth - 84f, 30f);
+        PlaceBottomRight(root, "SendButton", -6f, 6f, 60f, 30f, 14);
+        SetActive(root, "PingButton", false);
+        SetActive(root, "MoveButton", false);
+    }
+
+    private static RectTransform FindRt(Transform root, string name)
+    {
+        Transform t = root.Find(name);
+        return t as RectTransform;
+    }
+
+    private static void SetActive(Transform root, string name, bool value)
+    {
+        Transform t = root.Find(name);
+        if (t != null) t.gameObject.SetActive(value);
+    }
+
+    private static void PlaceTopLeft(Transform root, string name, float x, float y, float width, float height, int fontSize)
+    {
+        RectTransform rt = FindRt(root, name);
+        if (rt == null) return;
+        rt.gameObject.SetActive(true);
+        rt.anchorMin = rt.anchorMax = new Vector2(0f, 1f);
+        rt.pivot = new Vector2(0f, 1f);
+        rt.anchoredPosition = new Vector2(x, y);
+        rt.sizeDelta = new Vector2(width, height);
+        Text text = rt.GetComponent<Text>();
+        if (text != null) text.fontSize = fontSize;
+    }
+
+    private static void PlaceBottomLeft(Transform root, string name, float x, float y, float width, float height, int fontSize = 0)
+    {
+        RectTransform rt = FindRt(root, name);
+        if (rt == null) return;
+        rt.gameObject.SetActive(true);
+        rt.anchorMin = rt.anchorMax = new Vector2(0f, 0f);
+        rt.pivot = new Vector2(0f, 0f);
+        rt.anchoredPosition = new Vector2(x, y);
+        rt.sizeDelta = new Vector2(width, height);
+
+        // 输入框：prefab 里 Text/Placeholder 是 22 号字、VerticalOverflow=Truncate，
+        // 聊天条把框压到 30px 高（内容区只剩 18px），22 号字会被裁掉，打字看不到。
+        // 这里按新高度重算字号并改为 Overflow，保证输入的文字和占位符都可见。
+        InputField input = rt.GetComponent<InputField>();
+        if (input != null)
+        {
+            int fit = Mathf.Clamp(Mathf.FloorToInt(height * 0.55f), 12, 22);
+            Text[] texts = rt.GetComponentsInChildren<Text>(true);
+            for (int i = 0; i < texts.Length; i++)
+            {
+                texts[i].fontSize = fit;
+                texts[i].verticalOverflow = VerticalWrapMode.Overflow;
+                RectTransform trt = texts[i].rectTransform;
+                trt.offsetMin = new Vector2(6f, 2f);
+                trt.offsetMax = new Vector2(-6f, -2f);
+            }
+        }
+        else if (fontSize > 0)
+        {
+            Text text = rt.GetComponentInChildren<Text>();
+            if (text != null) text.fontSize = fontSize;
+        }
+    }
+
+    private static void PlaceBottomRight(Transform root, string name, float x, float y, float width, float height, int fontSize)
+    {
+        RectTransform rt = FindRt(root, name);
+        if (rt == null) return;
+        rt.gameObject.SetActive(true);
+        rt.anchorMin = rt.anchorMax = new Vector2(1f, 0f);
+        rt.pivot = new Vector2(1f, 0f);
+        rt.anchoredPosition = new Vector2(x, y);
+        rt.sizeDelta = new Vector2(width, height);
+        Text text = rt.GetComponentInChildren<Text>();
+        if (text != null) text.fontSize = fontSize;
     }
 
     void Update()
@@ -601,19 +800,55 @@ public class GameClient : MonoBehaviour
                 Mathf.Clamp01((s.y + s.height) / Screen.height));
         }
 
-        // 桌宠待机序列帧
-        if (petPanel != null && petPanel.activeSelf && petImage != null &&
-            idleFrames != null && idleFrames.Length > 0)
+        // 本机有按键时切到打字循环，停手一小会儿后回到待机
+        if (petPanel != null && petPanel.activeSelf && petImage != null)
         {
-            idleFrameTimer += Time.deltaTime;
-            float interval = 1f / Mathf.Max(1f, idleFps);
-            while (idleFrameTimer >= interval)
+            int keys = KeyboardTypingWatch.ConsumeKeyDowns();
+            if (keys > 0 && typingFrames != null && typingFrames.Length > 0)
+                typingUntil = Time.unscaledTime + 0.55f;
+
+            bool typing = typingFrames != null && typingFrames.Length > 0 &&
+                          Time.unscaledTime < typingUntil;
+            if (typing)
             {
-                idleFrameTimer -= interval;
-                idleFrameIndex = (idleFrameIndex + 1) % idleFrames.Length;
-                petImage.sprite = idleFrames[idleFrameIndex];
+                if (!typingPose)
+                {
+                    typingPose = true;
+                    typingFrameIndex = 0;
+                    typingFrameTimer = 0f;
+                    petImage.sprite = typingFrames[0];
+                }
+                typingFrameTimer += Time.deltaTime;
+                float typingInterval = 1f / 12f;
+                while (typingFrameTimer >= typingInterval)
+                {
+                    typingFrameTimer -= typingInterval;
+                    typingFrameIndex = (typingFrameIndex + 1) % typingFrames.Length;
+                    petImage.sprite = typingFrames[typingFrameIndex];
+                }
+            }
+            else if (idleFrames != null && idleFrames.Length > 0)
+            {
+                if (typingPose)
+                {
+                    typingPose = false;
+                    idleFrameIndex = 0;
+                    idleFrameTimer = 0f;
+                    petImage.sprite = idleFrames[0];
+                }
+                idleFrameTimer += Time.deltaTime;
+                float interval = 1f / Mathf.Max(1f, idleFps);
+                while (idleFrameTimer >= interval)
+                {
+                    idleFrameTimer -= interval;
+                    idleFrameIndex = (idleFrameIndex + 1) % idleFrames.Length;
+                    petImage.sprite = idleFrames[idleFrameIndex];
+                }
             }
         }
+
+        if (petBubble != null && petBubble.activeSelf && Time.unscaledTime >= petBubbleHideAt)
+            HidePetBubble(true);
 
         if (statusText != null)
             statusText.text = "状态: " + status;
@@ -671,33 +906,156 @@ public class GameClient : MonoBehaviour
         if (doubleClickOpensChat && now - lastPetTapTime <= doubleClickThreshold)
         {
             lastPetTapTime = -10f;
-            if (petFeedback != null) { StopCoroutine(petFeedback); petFeedback = null; }
             OpenChat();
             return;
         }
 
         lastPetTapTime = now;
-        if (reactOnClick && petImage != null)
+        // 有未读消息时由提醒循环接管弹跳，不再叠加单击反馈
+        if (reactOnClick && petImage != null && unreadChatCount == 0)
         {
-            if (petFeedback != null) StopCoroutine(petFeedback);
+            StopPetFeedback();
             petFeedback = StartCoroutine(PetBounce());
         }
+    }
+
+    /// <summary>桌宠态收到新消息：在头顶弹气泡。聊天条已经打开时消息直接进列表。</summary>
+    private void NotifyPetNewMessage(string who, string text)
+    {
+        if (!bounceOnMessage) return;
+        if (petPanel == null || !petPanel.activeSelf) return;
+        if (chatPanel != null && chatPanel.activeSelf) return;
+        ShowPetBubble(who, text);
+    }
+
+    private void EnsurePetBubble()
+    {
+        if (petBubble != null || safeRoot == null) return;
+
+        petBubble = new GameObject("PetBubble", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(Button));
+        petBubble.transform.SetParent(safeRoot, false);
+
+        Image bg = petBubble.GetComponent<Image>();
+        Image source = chatPanel != null ? chatPanel.GetComponent<Image>() : null;
+        if (source != null) bg.sprite = source.sprite;
+        bg.type = Image.Type.Sliced;
+        bg.color = new Color(1f, 1f, 1f, 0.96f);
+        bg.raycastTarget = true;
+
+        Button button = petBubble.GetComponent<Button>();
+        button.transition = Selectable.Transition.None;
+        button.targetGraphic = bg;
+        button.onClick.AddListener(OpenChat);
+
+        var textGo = new GameObject("Text", typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
+        textGo.transform.SetParent(petBubble.transform, false);
+        petBubbleText = textGo.GetComponent<Text>();
+        petBubbleText.font = chatText != null && chatText.font != null
+            ? chatText.font
+            : (loginStatusText != null ? loginStatusText.font : null);
+        petBubbleText.fontSize = 14;
+        petBubbleText.color = new Color(0.12f, 0.12f, 0.14f, 1f);
+        petBubbleText.alignment = TextAnchor.MiddleCenter;
+        petBubbleText.horizontalOverflow = HorizontalWrapMode.Wrap;
+        petBubbleText.verticalOverflow = VerticalWrapMode.Truncate;
+        petBubbleText.raycastTarget = false;
+
+        RectTransform textRt = textGo.GetComponent<RectTransform>();
+        textRt.anchorMin = Vector2.zero;
+        textRt.anchorMax = Vector2.one;
+        textRt.offsetMin = new Vector2(8f, 6f);
+        textRt.offsetMax = new Vector2(-8f, -6f);
+
+        petBubble.SetActive(false);
+    }
+
+    private void LayoutBubble()
+    {
+        if (petBubble == null) return;
+        RectTransform rt = petBubble.GetComponent<RectTransform>();
+        rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0f);
+        rt.pivot = new Vector2(0.5f, 0f);
+        rt.anchoredPosition = new Vector2(0f, PetWindowHeight + 4f);
+        rt.sizeDelta = new Vector2(BubbleWidth - 12f, BubbleHeight - 10f);
+        rt.SetAsLastSibling();
+    }
+
+    private void ShowPetBubble(string who, string text)
+    {
+        EnsurePetBubble();
+        if (petBubbleText == null) return;
+        string line = string.IsNullOrEmpty(who) ? (text ?? "") : who + ": " + text;
+        if (line.Length > 48) line = line.Substring(0, 48) + "…";
+        petBubbleText.text = line;
+        petBubble.SetActive(true);
+        petBubbleHideAt = Time.unscaledTime + 6f;
+        SetWindowMode(true, true);
+    }
+
+    private void HidePetBubble(bool resize)
+    {
+        if (petBubble != null) petBubble.SetActive(false);
+        if (!resize || !loggedIn) return;
+        if (chatPanel != null && chatPanel.activeSelf) return;
+        SetWindowMode(true, true);
+    }
+
+    /// <summary>未读期间持续弹跳；一旦打开聊天（未读清零）就退出。</summary>
+    private IEnumerator PetNotifyLoop()
+    {
+        RectTransform rt = petImage.rectTransform;
+        const float hopDuration = 0.2f;
+        float pause = Mathf.Max(0.05f, messageBounceInterval);
+
+        while (unreadChatCount > 0 && petPanel != null && petPanel.activeSelf)
+        {
+            // 一次弹跳
+            float t = 0f;
+            while (t < hopDuration && unreadChatCount > 0)
+            {
+                t += Time.deltaTime;
+                float k = Mathf.Sin(Mathf.Clamp01(t / hopDuration) * Mathf.PI);
+                rt.localScale = petBaseScale * (1f + 0.14f * k);
+                yield return null;
+            }
+            rt.localScale = petBaseScale;
+
+            // 停顿后再跳下一轮
+            float wait = 0f;
+            while (wait < pause && unreadChatCount > 0)
+            {
+                wait += Time.deltaTime;
+                yield return null;
+            }
+        }
+        rt.localScale = petBaseScale;
+        petFeedback = null;
+    }
+
+    /// <summary>停止当前弹跳协程并把宠物缩放回初始大小。</summary>
+    private void StopPetFeedback()
+    {
+        if (petFeedback != null)
+        {
+            StopCoroutine(petFeedback);
+            petFeedback = null;
+        }
+        if (petImage != null) petImage.rectTransform.localScale = petBaseScale;
     }
 
     private IEnumerator PetBounce()
     {
         RectTransform rt = petImage.rectTransform;
-        Vector3 original = rt.localScale;
         const float duration = 0.18f;
         float t = 0f;
         while (t < duration)
         {
             t += Time.deltaTime;
             float k = Mathf.Sin(Mathf.Clamp01(t / duration) * Mathf.PI);
-            rt.localScale = original * (1f + 0.08f * k);
+            rt.localScale = petBaseScale * (1f + 0.08f * k);
             yield return null;
         }
-        rt.localScale = original;
+        rt.localScale = petBaseScale;
         petFeedback = null;
     }
 
@@ -713,6 +1071,13 @@ public class GameClient : MonoBehaviour
             AccountLogin(userInput.text, passInput.text);
     }
 
+    private void HideNode(string path)
+    {
+        if (uiRoot == null) return;
+        Transform t = uiRoot.transform.Find(path);
+        if (t != null) t.gameObject.SetActive(false);
+    }
+
     private void OnSendClick()
     {
         if (chatInput == null) return;
@@ -722,19 +1087,95 @@ public class GameClient : MonoBehaviour
         chatInput.text = "";
     }
 
-    private void OnMoveClick()
-    {
-        Send(Cmd.C2S_MOVE, "10,20");
-    }
-
-    private void OnPingClick()
-    {
-        Send(Cmd.C2S_PING, "");
-    }
-
     private void OnBackToPetClick()
     {
         ShowPetAgain();
+    }
+
+    // ---------------------------------------------------------------- 本地账号
+
+    private string AccountFilePath
+    {
+        get { return Path.Combine(Application.persistentDataPath, "llclient-accounts.json"); }
+    }
+
+    private void LoadRememberedAccount()
+    {
+        try
+        {
+            if (!File.Exists(AccountFilePath)) return;
+            rememberedAccounts = JsonUtility.FromJson<SavedAccountFile>(File.ReadAllText(AccountFilePath));
+            SavedAccount pick = FindRemembered(userInput != null ? userInput.text : null);
+            if (pick == null && rememberedAccounts != null && !string.IsNullOrEmpty(rememberedAccounts.lastUser))
+                pick = FindRemembered(rememberedAccounts.lastUser);
+            if (pick == null) return;
+            if (userInput != null) userInput.text = pick.user ?? "";
+            if (passInput != null) passInput.text = pick.pass ?? "";
+        }
+        catch (Exception e)
+        {
+            Debug.LogWarning("[GameClient] 读取本地账号失败: " + e.Message);
+        }
+    }
+
+    private void OnRememberedUserEdited(string value)
+    {
+        SavedAccount pick = FindRemembered(value);
+        if (pick != null && passInput != null)
+            passInput.text = pick.pass ?? "";
+    }
+
+    private SavedAccount FindRemembered(string user)
+    {
+        if (rememberedAccounts == null || rememberedAccounts.accounts == null || string.IsNullOrEmpty(user))
+            return null;
+        for (int i = 0; i < rememberedAccounts.accounts.Count; i++)
+        {
+            if (rememberedAccounts.accounts[i].user == user)
+                return rememberedAccounts.accounts[i];
+        }
+        return null;
+    }
+
+    private void RememberAccount(string user, string pass)
+    {
+        user = user == null ? "" : user.Trim();
+        if (user.Length == 0) return;
+        if (rememberedAccounts == null) rememberedAccounts = new SavedAccountFile();
+        if (rememberedAccounts.accounts == null)
+            rememberedAccounts.accounts = new List<SavedAccount>();
+
+        SavedAccount found = FindRemembered(user);
+        if (found == null)
+        {
+            found = new SavedAccount();
+            rememberedAccounts.accounts.Add(found);
+        }
+        found.user = user;
+        found.pass = pass ?? "";
+        rememberedAccounts.lastUser = user;
+        try
+        {
+            File.WriteAllText(AccountFilePath, JsonUtility.ToJson(rememberedAccounts));
+        }
+        catch (Exception e)
+        {
+            Debug.LogWarning("[GameClient] 保存本地账号失败: " + e.Message);
+        }
+    }
+
+    [Serializable]
+    private class SavedAccount
+    {
+        public string user;
+        public string pass;
+    }
+
+    [Serializable]
+    private class SavedAccountFile
+    {
+        public string lastUser;
+        public List<SavedAccount> accounts = new List<SavedAccount>();
     }
 
     // ---------------------------------------------------------------- 字节工具
@@ -765,20 +1206,5 @@ public class GameClient : MonoBehaviour
     private static ushort ReadU16LE(byte[] b, int off)
     {
         return (ushort)(b[off] | (b[off + 1] << 8));
-    }
-}
-
-/// <summary>
-/// 挂在桌宠 PetImage 上：按住宠物拖动即可移动整个窗口（Windows 独立包）。
-/// 与 Button 的点击互不冲突：拖动走 OnDrag，单击/双击仍由 Button.onClick 处理。
-/// </summary>
-public class PetDragHandler : MonoBehaviour, IDragHandler
-{
-    public void OnDrag(PointerEventData eventData)
-    {
-        TransparentWindow tw = FindObjectOfType<TransparentWindow>();
-        if (tw == null) return;
-        // UGUI 的 delta.y 向上为正，Windows 屏幕坐标向下为正，所以取反
-        tw.MoveBy(Mathf.RoundToInt(eventData.delta.x), Mathf.RoundToInt(-eventData.delta.y));
     }
 }

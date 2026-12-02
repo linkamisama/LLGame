@@ -32,6 +32,10 @@ public class TransparentWindow : MonoBehaviour
     const uint SWP_NOACTIVATE = 0x0010;
     const uint SWP_FRAMECHANGED = 0x0020;
     const uint SWP_SHOWWINDOW = 0x0040;
+    const int SM_XVIRTUALSCREEN = 76;
+    const int SM_YVIRTUALSCREEN = 77;
+    const int SM_CXVIRTUALSCREEN = 78;
+    const int SM_CYVIRTUALSCREEN = 79;
 
     static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
     static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
@@ -40,6 +44,9 @@ public class TransparentWindow : MonoBehaviour
     bool clickThrough;
     bool panelsPrepared;
     bool frameless;
+    bool dragging;
+    int dragGrabX;
+    int dragGrabY;
     readonly List<RaycastResult> hits = new List<RaycastResult>();
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -119,28 +126,66 @@ public class TransparentWindow : MonoBehaviour
 #endif
     }
 
-    /// <summary>改变窗口像素尺寸（不改位置）。桌宠小窗 / 聊天大窗之间切换用。</summary>
-    public void Resize(int width, int height)
+    /// <summary>
+    /// 改变窗口像素尺寸。keepBottom 为真时钉住窗口底边，聊天条会从宠物头顶长出来。
+    /// </summary>
+    public void Resize(int width, int height, bool keepBottom = false)
     {
 #if !UNITY_EDITOR && UNITY_STANDALONE_WIN
         if (hwnd == IntPtr.Zero) ApplyWindow();
         if (hwnd == IntPtr.Zero) return;
-        SetWindowPos(hwnd, IntPtr.Zero, 0, 0, width, height,
-            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        if (!GetWindowRect(hwnd, out RectNative rect)) return;
+
+        int oldW = rect.right - rect.left;
+        int oldH = rect.bottom - rect.top;
+        int x = rect.left + (oldW - width) / 2;
+        int y = keepBottom ? rect.bottom - height : rect.top + (oldH - height) / 2;
+
+        int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        int vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+        int vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        if (x < vx) x = vx;
+        if (y < vy) y = vy;
+        if (x + width > vx + vw) x = vx + vw - width;
+        if (y + height > vy + vh) y = vy + vh - height;
+
+        SetWindowPos(hwnd, IntPtr.Zero, x, y, width, height,
+            SWP_NOZORDER | SWP_NOACTIVATE);
 #endif
     }
 
-    /// <summary>按屏幕像素增量移动窗口。PetDragHandler 拖动桌宠时调用。</summary>
-    public void MoveBy(int dx, int dy)
+    /// <summary>记下光标相对窗口左上角的偏移，之后拖动都按这个抓点摆窗口。</summary>
+    public void BeginDrag()
     {
 #if !UNITY_EDITOR && UNITY_STANDALONE_WIN
         if (hwnd == IntPtr.Zero) ApplyWindow();
         if (hwnd == IntPtr.Zero) return;
-        RectNative r;
-        if (!GetWindowRect(hwnd, out r)) return;
-        SetWindowPos(hwnd, IntPtr.Zero, r.left + dx, r.top + dy, 0, 0,
+        if (!GetCursorPos(out Point cursor)) return;
+        if (!GetWindowRect(hwnd, out RectNative rect)) return;
+        dragGrabX = cursor.x - rect.left;
+        dragGrabY = cursor.y - rect.top;
+        dragging = true;
+        SetClickThrough(false);
+#endif
+    }
+
+    /// <summary>把窗口放到当前光标下，保持按下时的相对位置。不用指针增量，避免和窗口移动互相抵消。</summary>
+    public void DragToCursor()
+    {
+#if !UNITY_EDITOR && UNITY_STANDALONE_WIN
+        if (!dragging) BeginDrag();
+        if (!dragging || hwnd == IntPtr.Zero) return;
+        if (!GetCursorPos(out Point cursor)) return;
+        SetWindowPos(hwnd, IntPtr.Zero,
+            cursor.x - dragGrabX, cursor.y - dragGrabY, 0, 0,
             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 #endif
+    }
+
+    public void EndDrag()
+    {
+        dragging = false;
     }
 
     static void PrepareCameras()
@@ -163,7 +208,7 @@ public class TransparentWindow : MonoBehaviour
             Image image = images[i];
             if (!image.gameObject.scene.IsValid()) continue;
             string name = image.gameObject.name;
-            if (name == "LoginPanel" || name == "ChatPanel" || name == "PetPanel")
+            if (name == "LoginPanel" || name == "PetPanel")
             {
                 // 面板底色透明且不接收射线，空白区域才能穿透到桌面
                 Color c = image.color;
@@ -182,12 +227,23 @@ public class TransparentWindow : MonoBehaviour
 
     void UpdateClickThrough()
     {
+        // 拖动中保持接收鼠标，穿透样式来回切换会把窗口抖开
+        if (dragging)
+        {
+            SetClickThrough(false);
+            return;
+        }
+
         bool inside;
         bool overUi = IsPointerOverUi(out inside);
         // 在边框上时不要穿透，否则拖不动、拉不了大小
-        bool wantThrough = inside && !overUi;
-        if (wantThrough == clickThrough) return;
-        clickThrough = wantThrough;
+        SetClickThrough(inside && !overUi);
+    }
+
+    void SetClickThrough(bool value)
+    {
+        if (value == clickThrough || hwnd == IntPtr.Zero) return;
+        clickThrough = value;
 
         long ex = GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
         if (clickThrough) ex |= WS_EX_TRANSPARENT;
@@ -317,6 +373,9 @@ public class TransparentWindow : MonoBehaviour
 
     [DllImport("user32.dll")]
     static extern bool GetWindowRect(IntPtr hWnd, out RectNative lpRect);
+
+    [DllImport("user32.dll")]
+    static extern int GetSystemMetrics(int nIndex);
 
     [DllImport("user32.dll")]
     static extern bool GetCursorPos(out Point lpPoint);

@@ -1,0 +1,44 @@
+库洛米 128x128 像素动画合集（Codixel 生成）
+================================================
+
+三套动画：待机呼吸 / 转身 / 走路，全部 128x128 RGBA 真透明、无缝循环。
+
+【1. 待机呼吸 idle】效果最好
+- kuromi_idle_sheet.png  精灵表 1024x128（8 帧横向，每帧 128x128）
+- frame_00.png ~ frame_07.png  逐帧文件
+- idle_breathing.gif  白底预览
+- 内容：以脚底为锚点挤压拉伸，F2 最高最瘦 → F4 眨眼 → F6 最矮最宽 → 回 F0
+
+【2. 转身 turn】效果中等（有局限）
+- kuromi_turn_sheet.png  精灵表 1536x128（12 帧）
+- turn_00.png ~ turn_11.png  逐帧文件
+- turn_around.gif  白底预览
+- 内容：水平压缩+镜像模拟转一圈（正面→侧面→镜像→侧面→正面）
+- 局限：只有正面素材，镜像帧不是真背面，脸和骷髅仍可见（箭头方向反转）
+
+【3. 走路 walk】效果较弱（素材限制）
+- kuromi_walk_sheet.png  精灵表 1024x128（8 帧）
+- walk_00.png ~ walk_07.png  逐帧文件
+- walk.gif  白底预览
+- 内容：左右脚交替抬起 + 身体弹跳摇摆，渐变权重位移避免撕裂
+- 局限：Q 版角色脚又短又宽几乎连成一体，迈步视觉差异只有 1-2 像素，动态下较微妙
+
+预览对照：
+- preview_frames.png / preview_turn.png / preview_walk.png  各动画帧表
+- all_animations.gif  三个动画并排对比
+- kuromi_pixel_base.png  静态像素底图
+
+Unity 2D 导入：
+1. Texture Type = Sprite (2D and UI)
+2. 精灵表：Sprite Mode = Multiple → Sprite Editor → Slice → Grid By Cell Size = 128x128
+3. Filter Mode = Point (no filter)，Compression = None
+4. Pixels Per Unit 建议 128 或 16 的倍数
+5. Animation Samples：呼吸/走路=8，转身=12；全部勾选 Loop Time
+
+生成脚本（可调整参数重跑）：
+- step1_pixelize.js  去背景+像素化
+- step2_breathe.js  AMP 调呼吸幅度
+- step3_turn.js  MIN_W 调侧面宽度、N 调帧数
+- step4_walk.js  LIFT 调抬脚幅度、weight() 调变形集中区域
+
+版权提醒：库洛米为三丽鸥版权角色，仅限个人练习使用；公开发布需原创化或取得授权。

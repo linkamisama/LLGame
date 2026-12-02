@@ -220,8 +220,8 @@ public static class LLGameUIBuilder
         inputRt.anchorMin = new Vector2(0f, 0f);
         inputRt.anchorMax = new Vector2(1f, 0f);
         inputRt.pivot = new Vector2(0.5f, 0f);
-        inputRt.anchoredPosition = new Vector2(-216f, 24f);
-        inputRt.sizeDelta = new Vector2(-480f, 52f);
+        inputRt.anchoredPosition = new Vector2(-310f, 24f);
+        inputRt.sizeDelta = new Vector2(-660f, 52f);
 
         var send = CreateButton("SendButton", "发送", panel.transform, Primary, resources);
         SetBottomRight(send.GetComponent<RectTransform>(), 24f, 24f, new Vector2(128f, 52f));

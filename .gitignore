@@ -12,16 +12,3 @@ client/LLClient/MemoryCaptures/
 client/LLClient/*.csproj
 client/LLClient/*.sln
 client/LLClient/.vs/
-
-# ---- Kuromi 素材库：仓库只保留桌宠用的待机 8 帧，其余大图/GIF 留在本地 ----
-client/LLClient/Assets/Arts/Kuromi/Previews/
-client/LLClient/Assets/Arts/Kuromi/SpriteSheets/
-client/LLClient/Assets/Arts/Kuromi/Sprites/
-client/LLClient/Assets/Arts/Kuromi/References/
-client/LLClient/Assets/Arts/Kuromi/PixelArt/
-client/LLClient/Assets/Arts/Kuromi/Tools/
-client/LLClient/Assets/Arts/Kuromi/Sequences/Fishing_8f/
-client/LLClient/Assets/Arts/Kuromi/Sequences/Typing_8f/
-client/LLClient/Assets/Arts/Kuromi/Sequences/TypingAction_16f/
-client/LLClient/Assets/Arts/Kuromi/Sequences/TypingMouseLoop_24f/
-client/LLClient/Assets/Arts/Kuromi/Sequences/TypingVideo_24f/

@@ -1,0 +1,114 @@
+============================================================
+库洛米 2D 游戏素材（个人练习/非商用）
+============================================================
+
+【静态精灵】
+  kuromi_idle.png    316x316   待机（用户提供原图，真透明）
+  kuromi_typing.png  1024x1024 电脑桌前打字（透明背景，无水印）
+  kuromi_fishing.png 1024x1024 钓鱼（透明背景，无水印）
+
+【呼吸动画序列帧】每个动作 8 帧，已生成在 sequences/ 下：
+  sequences/idle/idle_00.png ... idle_07.png
+  sequences/typing/typing_00.png ... typing_07.png
+  sequences/fishing/fishing_00.png ... fishing_07.png
+
+  动画原理：以角色底部为锚点做挤压拉伸（squash & stretch）——
+  吸气时轻微纵向拉长+上浮，呼气时轻微压扁+下沉。
+  8 帧按正弦曲线循环，首尾无缝衔接。
+  帧序：00 中性 → 01/02 吸气 → 04 中性 → 05/06 呼气 → 07 回到中性。
+
+【打字动作动画（AI 关键帧 + 插值）】
+  sequences/typing_action/typing_action_00.png ... _17.png
+    18 帧，12fps 循环（85ms/帧），RGBA 真透明。
+    由 4 个 AI 生成的手部姿态（双手悬空→左手按键→双手打字→右手点鼠标）
+    做 ping-pong 循环并用线性插值补中间帧而成。
+  打字动作_试水gif：generated-images/typing_action_test.gif（旧 4 帧版，卡顿）
+  typing_action_smooth.gif：本目录，18 帧流畅版预览（白底）
+  生成脚本：make_typing_smooth.py（可调 SUB 插值数 / GIF_MS 播放速度）
+
+  说明：受限于贴纸画风简化手部 + AI 对细微局部动作控制弱，4 个关键姿态
+  的手部差异不大，插值后动作幅度依然偏小。若要手部动作更明显，
+  需重新生成差异更大的关键姿态（要消耗积分）。
+
+【打字+鼠标循环动画 FIXED（最新，推荐）】
+  在 typing_mouse_loop 基础上修复了「鼠标时有时无」的问题：
+  从 frame18 提取鼠标+桌面补丁（410,555)-(610,685)，
+  固定覆盖到全部 24 帧的同一位置，鼠标全程可见且不漂移。
+  sequences/typing_mouse_loop_fixed/typing_mouse_fixed_00.png ... _23.png
+    24 帧，12fps，688x753，RGBA 真透明。
+    typing_mouse_fixed.gif：白底预览。
+  生成脚本：fix_mouse_persistent.py
+
+【打字+鼠标循环动画（旧版，鼠标会消失）】
+  专门生成了一段循环设计的视频：桌面上出现鼠标，角色交替敲键盘、
+  移手到鼠标点击、再回到键盘；提示词要求首尾姿势一致。
+  源视频：generated-videos/A_looping_2D_animation_of_a_cu_2026-12-01T07-32-08.mp4
+  抽帧后抠白底、裁切、降采样 24 帧，并对最后 2 帧向首帧混合以抹平循环点。
+  sequences/typing_mouse_loop/typing_mouse_00.png ... _23.png
+    24 帧，12fps（85ms/帧），688x753，RGBA 真透明。
+    typing_mouse_loop.gif：白底预览。
+  生成脚本：make_video_loop.py
+
+【打字动画 · 图生视频抽帧版（最新，推荐）】
+  以 kuromi_typing.png 的白底版为首帧，用图生视频生成 5 秒打字动作，
+  再抽帧、抠白底、裁切、降采样得到。
+  源视频：generated-videos/A_cute_chibi_Kuromi_character__2026-12-01T04-20-56.mp4
+  sequences/typing_video/typing_video_00.png ... _23.png
+    24 帧，12fps（85ms/帧），681x754，RGBA 真透明。
+    typing_video_sprite.gif：白底预览。
+  生成脚本：make_video_sprite.py
+  优点：视频模型生成连续动作，无 cross-fade 残影，手部有真实打字律动，
+  角色外观全程一致。视频抽帧天然带轻微像素抖动，属正常现象。
+
+【打字动作动画 V2（大幅姿态版，推荐）】
+  重新用 AI 生成了 4 个手臂幅度明显不同的关键姿态
+  （双手高举→左手按键→双手按键→右手按键），保真度 0.6。
+  sequences/typing_action_v2/typing_action_v2_00.png ... _15.png
+    16 帧，12fps 循环（85ms/帧），RGBA 真透明。
+    typing_action_v2_smooth.gif：白底预览。
+  生成脚本：make_typing_smooth2.py
+  相比 V1：手臂位移清晰，插值产生的是真实过渡，残影大幅减少。
+  角色外观（脸/帽子/桌子）四帧仍保持一致。
+
+【精灵表】sheets/ 目录下：
+  idle_sheet.png / typing_sheet.png / fishing_sheet.png
+  8 帧横向拼合的大图（供 Unity 切片用）
+  *_preview.png 是缩小的预览图，可快速查看呼吸效果
+
+============================================================
+Unity 导入设置
+============================================================
+单张 PNG 导入：
+  1. Texture Type: Sprite (2D and UI)
+  2. Sprite Mode: Single
+  3. Mesh Type: Full Rect
+  4. Alpha Is Transparency: 勾选
+  5. Filter Mode: Bilinear
+  6. Compression: None / High Quality（避免透明边缘发白）
+
+用序列帧做动画（推荐方式 A —— 直接拖帧）：
+  1. 选中 sequences/<动作>/ 下的所有帧，设置 Texture Type = Sprite
+  2. 在 Project 里全选这些 Sprite，拖到 Hierarchy 场景视图
+  3. Unity 会提示创建 Animation，命名如 IdleBreathing.anim，保存
+  4. 打开 Animation 窗口，设置 Samples = 8（或 8~12 fps）
+  5. 在 Animator Controller 里把该动画设为默认状态并勾选 Loop Time
+
+用精灵表做动画（方式 B —— Slice 切片）：
+  1. 导入 sheets/<动作>_sheet.png
+  2. Sprite Mode 改为 Multiple，点 Sprite Editor
+  3. Slice → Type: Grid By Cell Size
+     - idle 表：Pixel Size = 316 x 316
+     - typing / fishing 表：Pixel Size = 1024 x 1024
+  4. Apply 后把切片拖入场景建动画，同样设置 8 fps + Loop
+
+尺寸统一提示：
+  idle 是 316px，typing/fishing 是 1024px。若要角色在游戏里一样大，
+  可统一 PPU，或先把图片缩放到相同像素尺寸再设相同 PPU。
+
+============================================================
+注意
+============================================================
+  - 库洛米是三丽鸥版权角色，本素材仅限个人练习/非商用。
+    公开发布前请替换为原创角色或取得授权。
+  - 呼吸动画脚本：make_breathing.py（可调整 scale_amp / move_amp
+    改变呼吸幅度，改完重跑即可重新生成全部帧）。
