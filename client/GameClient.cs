@@ -62,7 +62,7 @@ public class GameClient : MonoBehaviour
 
     [Header("自动更新")]
     [Tooltip("本地版本号。发版时这里和 GitHub Release 的 tag（去掉 v）同步递增")]
-    public string clientVersion = "1.0.1";
+    public string clientVersion = "1.0.2";
     [Tooltip("启动时检查 GitHub Releases，有更新就后台下载，下载完提示重启")]
     public bool checkForUpdatesOnStart = true;
 
@@ -137,6 +137,12 @@ public class GameClient : MonoBehaviour
     private Coroutine focusInputCoroutine;
     private const string ChatOpacityKey = "LLGame_ChatOpacity";
 
+    // 右键宠物弹出的菜单（动态创建，不依赖 prefab 节点）
+    private GameObject petMenu;
+    private Slider opacitySlider;
+    private Text opacityValueText;
+    private Coroutine menuOpenCoroutine;
+
     // ---------------------------------------------------------------- 自动更新
     private const string LatestReleaseApi = "https://api.github.com/repos/linkamisama/LLGame/releases/latest";
     private const string UpdateTagKey = "LLGame.UpdateTag";
@@ -206,8 +212,175 @@ public class GameClient : MonoBehaviour
         if (!resetChatOpacityOnStart && PlayerPrefs.HasKey(ChatOpacityKey))
             chatOpacity = PlayerPrefs.GetFloat(ChatOpacityKey, chatOpacity);
         ApplyChatOpacity(chatOpacity);
+        BuildPetMenu();
         Connect();
         if (checkForUpdatesOnStart) StartCoroutine(CheckUpdateRoutine());
+    }
+
+    // ---------------------------------------------------------------- 宠物右键菜单
+
+    /// <summary>右键单击宠物：等过了双击判定窗口再弹菜单，避免挡住右键双击退出。</summary>
+    public void OnPetRightClick()
+    {
+        if (!loggedIn) return;
+        if (petMenu != null && petMenu.activeSelf) return;
+        if (chatPanel != null && chatPanel.activeSelf) return;
+        if (menuOpenCoroutine != null) StopCoroutine(menuOpenCoroutine);
+        menuOpenCoroutine = StartCoroutine(OpenPetMenuAfterDelay());
+    }
+
+    /// <summary>右键双击 / 左键点击 / 打开聊天时调用，取消待弹的菜单。</summary>
+    public void CancelPetRightClickMenu()
+    {
+        if (menuOpenCoroutine == null) return;
+        StopCoroutine(menuOpenCoroutine);
+        menuOpenCoroutine = null;
+    }
+
+    private IEnumerator OpenPetMenuAfterDelay()
+    {
+        yield return new WaitForSecondsRealtime(0.45f);
+        menuOpenCoroutine = null;
+        if (!loggedIn) yield break;
+        if (petMenu == null) BuildPetMenu();
+        if (petMenu == null) yield break;
+        opacitySlider.SetValueWithoutNotify(chatOpacity);
+        UpdateOpacityLabel();
+        petMenu.SetActive(true);
+        SetWindowMode(true, true);
+    }
+
+    private void ClosePetMenu()
+    {
+        CancelPetRightClickMenu();
+        if (petMenu == null || !petMenu.activeSelf) return;
+        petMenu.SetActive(false);
+        SetWindowMode(true, true);
+    }
+
+    private void UpdateOpacityLabel()
+    {
+        if (opacityValueText != null)
+            opacityValueText.text = Mathf.RoundToInt(chatOpacity * 100f) + "%";
+    }
+
+    private static RectTransform CreateRect(Transform parent, string name)
+    {
+        GameObject go = new GameObject(name, typeof(RectTransform));
+        go.transform.SetParent(parent, false);
+        return go.GetComponent<RectTransform>();
+    }
+
+    private static Image CreateImage(Transform parent, string name, Color color, bool raycast)
+    {
+        GameObject go = new GameObject(name, typeof(RectTransform), typeof(Image));
+        go.transform.SetParent(parent, false);
+        Image img = go.GetComponent<Image>();
+        img.color = color;
+        img.raycastTarget = raycast;
+        return img;
+    }
+
+    private static void SetRect(RectTransform rt, Vector2 amin, Vector2 amax, Vector2 omin, Vector2 omax, Vector2 pivot)
+    {
+        rt.anchorMin = amin;
+        rt.anchorMax = amax;
+        rt.pivot = pivot;
+        rt.offsetMin = omin;
+        rt.offsetMax = omax;
+    }
+
+    private static Text CreateMenuText(Transform parent, string name, string value, int size, TextAnchor align)
+    {
+        GameObject go = new GameObject(name, typeof(RectTransform), typeof(Text));
+        go.transform.SetParent(parent, false);
+        Text text = go.GetComponent<Text>();
+        text.text = value;
+        text.fontSize = size;
+        text.alignment = align;
+        text.color = new Color(0.92f, 0.93f, 0.96f, 1f);
+        text.raycastTarget = false;
+        text.horizontalOverflow = HorizontalWrapMode.Overflow;
+        text.verticalOverflow = VerticalWrapMode.Overflow;
+        return text;
+    }
+
+    /// <summary>在 Canvas 下动态建菜单；只用代码，不需要改 prefab 或新增脚本文件。</summary>
+    private void BuildPetMenu()
+    {
+        if (petMenu != null || uiRoot == null) return;
+        GameObject go = new GameObject("PetMenu", typeof(RectTransform), typeof(Image));
+        go.transform.SetParent(uiRoot.transform, false);
+        RectTransform rt = go.GetComponent<RectTransform>();
+        SetRect(rt, Vector2.zero, Vector2.one,
+            new Vector2(6f, PetWindowHeight + 6f), new Vector2(-6f, -6f), new Vector2(0.5f, 0.5f));
+        Image bg = go.GetComponent<Image>();
+        bg.color = new Color(0.1f, 0.11f, 0.14f, 0.96f);
+        bg.raycastTarget = true;
+        petMenu = go;
+
+        Text title = CreateMenuText(go.transform, "Title", "聊天栏透明度", 16, TextAnchor.MiddleLeft);
+        SetRect(title.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
+            new Vector2(10f, -32f), new Vector2(-60f, -6f), new Vector2(0.5f, 1f));
+
+        opacityValueText = CreateMenuText(go.transform, "Value", chatOpacity.ToString("P0"), 15, TextAnchor.MiddleRight);
+        SetRect(opacityValueText.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
+            new Vector2(-56f, -32f), new Vector2(-10f, -6f), new Vector2(0.5f, 1f));
+
+        // Slider 根节点自带透明 Image 负责接收拖动
+        Image sliderRoot = CreateImage(go.transform, "OpacitySlider", new Color(0f, 0f, 0f, 0f), true);
+        SetRect(sliderRoot.rectTransform, new Vector2(0f, 0.5f), new Vector2(1f, 0.5f),
+            new Vector2(14f, -6f), new Vector2(-14f, 26f), new Vector2(0.5f, 0.5f));
+        Slider slider = sliderRoot.gameObject.AddComponent<Slider>();
+        slider.minValue = 0.15f;
+        slider.maxValue = 1f;
+        slider.wholeNumbers = false;
+        slider.direction = Slider.Direction.LeftToRight;
+
+        RectTransform fillArea = CreateRect(sliderRoot.transform, "Fill Area");
+        SetRect(fillArea, Vector2.zero, Vector2.one, new Vector2(6f, 6f), new Vector2(-6f, -6f), new Vector2(0.5f, 0.5f));
+        Image fill = CreateImage(fillArea, "Fill", new Color(0.3f, 0.6f, 0.95f, 0.95f), false);
+        SetRect(fill.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, new Vector2(0.5f, 0.5f));
+
+        RectTransform handleArea = CreateRect(sliderRoot.transform, "Handle Slide Area");
+        SetRect(handleArea, Vector2.zero, Vector2.one, new Vector2(6f, 0f), new Vector2(-6f, 0f), new Vector2(0.5f, 0.5f));
+        Image handle = CreateImage(handleArea, "Handle", new Color(0.9f, 0.93f, 1f, 1f), false);
+        handle.rectTransform.anchorMin = handle.rectTransform.anchorMax = new Vector2(0f, 0.5f);
+        handle.rectTransform.pivot = new Vector2(0.5f, 0.5f);
+        handle.rectTransform.sizeDelta = new Vector2(14f, 20f);
+
+        slider.fillRect = fill.rectTransform;
+        slider.handleRect = handle.rectTransform;
+        slider.targetGraphic = handle;
+        opacitySlider = slider;
+        slider.SetValueWithoutNotify(chatOpacity);
+        slider.onValueChanged.AddListener(delegate (float value)
+        {
+            ApplyChatOpacity(value, true);
+            UpdateOpacityLabel();
+        });
+
+        GameObject closeGo = new GameObject("CloseMenuButton", typeof(RectTransform), typeof(Image), typeof(Button));
+        closeGo.transform.SetParent(go.transform, false);
+        SetRect(closeGo.GetComponent<RectTransform>(), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
+            new Vector2(-48f, 10f), new Vector2(48f, 40f), new Vector2(0.5f, 0f));
+        closeGo.GetComponent<Image>().color = new Color(0.22f, 0.26f, 0.34f, 1f);
+        Text closeLabel = CreateMenuText(closeGo.transform, "Label", "关闭", 14, TextAnchor.MiddleCenter);
+        SetRect(closeLabel.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, new Vector2(0.5f, 0.5f));
+        closeGo.GetComponent<Button>().onClick.AddListener(ClosePetMenu);
+
+        // 动态 Text 不会自动带字体，从现有 UI 借一个，避免菜单文字空白
+        Font menuFont = chatText != null ? chatText.font : null;
+        if (menuFont == null && uiRoot != null)
+        {
+            Text any = uiRoot.GetComponentInChildren<Text>();
+            if (any != null) menuFont = any.font;
+        }
+        Text[] menuTexts = go.GetComponentsInChildren<Text>(true);
+        for (int i = 0; i < menuTexts.Length; i++)
+            if (menuFont != null) menuTexts[i].font = menuFont;
+
+        petMenu.SetActive(false);
     }
 
     // ---------------------------------------------------------------- 自动更新
@@ -841,6 +1014,7 @@ public class GameClient : MonoBehaviour
     public void OpenChat()
     {
         if (!loggedIn) return;
+        ClosePetMenu();
         // 打开聊天即视为已读：清掉未读计数并停止弹跳提醒
         unreadChatCount = 0;
         StopPetFeedback();
@@ -906,6 +1080,23 @@ public class GameClient : MonoBehaviour
     {
         if (!loggedIn) return;
 
+        // 菜单开着时：ESC 或点菜单外关闭；此时不响应回车打开聊天
+        if (petMenu != null && petMenu.activeSelf)
+        {
+            if (Input.GetKeyDown(KeyCode.Escape))
+            {
+                ClosePetMenu();
+                return;
+            }
+            if (Input.GetMouseButtonDown(0))
+            {
+                RectTransform menuRt = petMenu.GetComponent<RectTransform>();
+                if (menuRt != null && !RectTransformUtility.RectangleContainsScreenPoint(menuRt, Input.mousePosition))
+                    ClosePetMenu();
+            }
+            return;
+        }
+
         bool chatOpen = chatPanel != null && chatPanel.activeSelf;
         bool petMode = petPanel != null && petPanel.activeSelf && !chatOpen;
 
@@ -949,10 +1140,13 @@ public class GameClient : MonoBehaviour
     {
         LayoutPetChrome(petOnly);
         LayoutBubble();
+        bool menuOn = petMenu != null && petMenu.activeSelf;
         bool bubbleOn = petOnly && petBubble != null && petBubble.activeSelf;
 #if !UNITY_EDITOR && UNITY_STANDALONE_WIN
-        float width = !petOnly ? ChatWindowWidth : (bubbleOn ? BubbleWidth : PetWindowWidth);
-        float height = !petOnly
+        // 菜单打开时借用聊天条的窗口尺寸，宠物仍在底部，菜单位于上方
+        bool roomForPanel = !petOnly || menuOn;
+        float width = roomForPanel ? ChatWindowWidth : (bubbleOn ? BubbleWidth : PetWindowWidth);
+        float height = roomForPanel
             ? PetWindowHeight + ChatStripHeight
             : (bubbleOn ? PetWindowHeight + BubbleHeight : PetWindowHeight);
         if (canvasScaler != null)
