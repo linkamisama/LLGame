@@ -62,7 +62,7 @@ public class GameClient : MonoBehaviour
 
     [Header("自动更新")]
     // 版本号用常量而非序列化字段：场景里残留的旧值会让客户端一直误判为旧版本
-    private const string ClientVersion = "1.0.8";
+    private const string ClientVersion = "1.0.9";
     private const string InternalFlagFileName = "internal.txt";
     /// <summary>内网包目录里带 internal.txt，构建脚本生成；外网包没有，才检查更新。</summary>
     private static bool IsInternalBuild
@@ -321,7 +321,7 @@ public class GameClient : MonoBehaviour
             aboutText.text = "LLGame 桌宠客户端\n版本 v" + DisplayVersion
                 + "\n服务器 " + host + ":" + port
                 + "\n状态 " + status
-                + "\n\n双击宠物打开聊天\n右键双击宠物退出";
+                + "\n\n双击宠物打开聊天\n右键双击宠物退出\nCtrl+H 最小化 / 还原窗口";
         aboutPanel.SetActive(true);
         overlayOpenedFrame = Time.frameCount;
         SetWindowMode(true, true);
@@ -555,6 +555,11 @@ public class GameClient : MonoBehaviour
         hint.horizontalOverflow = HorizontalWrapMode.Wrap;
         SetRect(hint.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
             new Vector2(14f, -216f), new Vector2(-14f, -176f), new Vector2(0.5f, 1f));
+
+        Text shortcut = CreateMenuText(go.transform, "ShortcutHint", "快捷键  Ctrl+H  最小化 / 还原窗口", 11, TextAnchor.MiddleLeft);
+        shortcut.color = new Color(0.55f, 0.58f, 0.66f, 1f);
+        SetRect(shortcut.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
+            new Vector2(14f, -244f), new Vector2(-14f, -220f), new Vector2(0.5f, 1f));
 
         Text footer = CreateMenuText(go.transform, "Footer", "LLGame v" + DisplayVersion, 10, TextAnchor.MiddleLeft);
         footer.color = new Color(0.5f, 0.53f, 0.6f, 1f);

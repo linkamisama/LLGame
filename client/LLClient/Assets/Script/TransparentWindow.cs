@@ -36,6 +36,8 @@ public class TransparentWindow : MonoBehaviour
     const int SM_YVIRTUALSCREEN = 77;
     const int SM_CXVIRTUALSCREEN = 78;
     const int SM_CYVIRTUALSCREEN = 79;
+    const int SW_MINIMIZE = 6;
+    const int SW_RESTORE = 9;
 
     static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
     static readonly IntPtr HWND_NOTOPMOST = new IntPtr(-2);
@@ -47,6 +49,13 @@ public class TransparentWindow : MonoBehaviour
     bool dragging;
     int dragGrabX;
     int dragGrabY;
+    // 最小化期间不碰窗口：记下待办，还原后再补上，避免 SetWindowPos 把窗口又拉回来
+    int pendingResizeW;
+    int pendingResizeH;
+    bool pendingResizeKeepBottom;
+    bool hasPendingResize;
+    bool pendingFrameless;
+    bool hasPendingFrameless;
     readonly List<RaycastResult> hits = new List<RaycastResult>();
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -62,6 +71,8 @@ public class TransparentWindow : MonoBehaviour
     void Start()
     {
 #if !UNITY_EDITOR && UNITY_STANDALONE_WIN
+        // 窗口失焦 / 最小化时仍然跑 Update，否则全局快捷键和收包都会停
+        Application.runInBackground = true;
         ApplyWindow();
         PrepareCameras();
 #else
@@ -77,9 +88,39 @@ public class TransparentWindow : MonoBehaviour
             ApplyWindow();
             return;
         }
+        if (KeyboardTypingWatch.ConsumeMinimizeToggle() != 0) ToggleMinimize();
+        // 最小化期间一律不动窗口，不然 SetWindowPos(SWP_SHOWWINDOW) 会把它显示回来
+        if (IsIconic(hwnd)) return;
         PreparePanels();
         if (clickThroughEmpty) UpdateClickThrough();
 #endif
+    }
+
+    /// <summary>Ctrl+H：最小化窗口，再按一次还原并置回顶层。</summary>
+    void ToggleMinimize()
+    {
+        if (hwnd == IntPtr.Zero) ApplyWindow();
+        if (hwnd == IntPtr.Zero) return;
+
+        if (!IsIconic(hwnd))
+        {
+            SetClickThrough(false);
+            ShowWindow(hwnd, SW_MINIMIZE);
+            return;
+        }
+
+        ShowWindow(hwnd, SW_RESTORE);
+        SetWindowPos(hwnd, alwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST,
+            0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+        SetForegroundWindow(hwnd);
+        // 还原后补上最小化期间积压的窗口设置
+        if (hasPendingFrameless)
+        {
+            hasPendingFrameless = false;
+            SetFrameless(pendingFrameless);
+        }
+        if (hasPendingResize)
+            Resize(pendingResizeW, pendingResizeH, pendingResizeKeepBottom);
     }
 
     void ApplyWindow()
@@ -106,7 +147,14 @@ public class TransparentWindow : MonoBehaviour
     {
 #if !UNITY_EDITOR && UNITY_STANDALONE_WIN
         if (hwnd == IntPtr.Zero) ApplyWindow();
-        if (hwnd == IntPtr.Zero || frameless == value) return;
+        if (hwnd == IntPtr.Zero) return;
+        if (IsIconic(hwnd))
+        {
+            pendingFrameless = value;
+            hasPendingFrameless = true;
+            return;
+        }
+        if (frameless == value) return;
         frameless = value;
 
         long style = GetWindowLongPtr(hwnd, GWL_STYLE).ToInt64();
@@ -132,8 +180,12 @@ public class TransparentWindow : MonoBehaviour
     public void Resize(int width, int height, bool keepBottom = false)
     {
 #if !UNITY_EDITOR && UNITY_STANDALONE_WIN
+        pendingResizeW = width;
+        pendingResizeH = height;
+        pendingResizeKeepBottom = keepBottom;
+        hasPendingResize = true;
         if (hwnd == IntPtr.Zero) ApplyWindow();
-        if (hwnd == IntPtr.Zero) return;
+        if (hwnd == IntPtr.Zero || IsIconic(hwnd)) return;
         if (!GetWindowRect(hwnd, out RectNative rect)) return;
 
         int oldW = rect.right - rect.left;
@@ -152,6 +204,7 @@ public class TransparentWindow : MonoBehaviour
 
         SetWindowPos(hwnd, IntPtr.Zero, x, y, width, height,
             SWP_NOZORDER | SWP_NOACTIVATE);
+        hasPendingResize = false;
 #endif
     }
 
@@ -160,7 +213,7 @@ public class TransparentWindow : MonoBehaviour
     {
 #if !UNITY_EDITOR && UNITY_STANDALONE_WIN
         if (hwnd == IntPtr.Zero) ApplyWindow();
-        if (hwnd == IntPtr.Zero) return;
+        if (hwnd == IntPtr.Zero || IsIconic(hwnd)) return;
         if (!GetCursorPos(out Point cursor)) return;
         if (!GetWindowRect(hwnd, out RectNative rect)) return;
         dragGrabX = cursor.x - rect.left;
@@ -175,7 +228,7 @@ public class TransparentWindow : MonoBehaviour
     {
 #if !UNITY_EDITOR && UNITY_STANDALONE_WIN
         if (!dragging) BeginDrag();
-        if (!dragging || hwnd == IntPtr.Zero) return;
+        if (!dragging || hwnd == IntPtr.Zero || IsIconic(hwnd)) return;
         if (!GetCursorPos(out Point cursor)) return;
         SetWindowPos(hwnd, IntPtr.Zero,
             cursor.x - dragGrabX, cursor.y - dragGrabY, 0, 0,
@@ -242,7 +295,7 @@ public class TransparentWindow : MonoBehaviour
 
     void SetClickThrough(bool value)
     {
-        if (value == clickThrough || hwnd == IntPtr.Zero) return;
+        if (value == clickThrough || hwnd == IntPtr.Zero || IsIconic(hwnd)) return;
         clickThrough = value;
 
         long ex = GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64();
@@ -370,6 +423,15 @@ public class TransparentWindow : MonoBehaviour
 
     [DllImport("user32.dll")]
     static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+
+    [DllImport("user32.dll")]
+    static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    static extern bool SetForegroundWindow(IntPtr hWnd);
 
     [DllImport("user32.dll")]
     static extern bool GetWindowRect(IntPtr hWnd, out RectNative lpRect);
