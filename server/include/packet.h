@@ -31,6 +31,30 @@ enum Cmd : std::uint16_t {
     S2C_REGISTER_RESP = 203,
     C2S_ACCOUNT_LOGIN = 106,
     S2C_ACCOUNT_LOGIN_RESP = 204,
+
+    // 钓鱼与背包。计时与抽鱼全部在服务端裁决，客户端只负责表现。
+    // 109 -> 209: 抛竿, 回 "OK|waitSeconds|coins|resumed" 或 "ERR|原因"
+    C2S_FISH_CAST = 109,
+    S2C_FISH_CAST_RESP = 209,
+    // 110 -> 210: 结算, 回
+    //   "OK|fishId|stars|isNew|coins|totalCaught|instId|lenCm10|maxLenCm10|isRecord"
+    //   isNew   = 该种鱼是否首次收录（图鉴）
+    //   isRecord= 本竿是否刷新该种历史最大长度
+    //   或 "ERR|too_soon|remainSeconds" / "ERR|no_cast"
+    C2S_FISH_SETTLE = 110,
+    S2C_FISH_RESULT = 210,
+    // 111 -> 211: 查档案, 回 "OK|coins|dex|bag"
+    //   dex: fishId:count:firstTs:maxLenCm10;...   图鉴（历史，卖鱼不清）
+    //   bag: inst:fishId:lenCm10:caughtTs;...      背包（每条鱼一个实例）
+    C2S_BAG_QUERY = 111,
+    S2C_BAG_DATA = 211,
+    // 112 -> 212: 卖鱼, body 三选一:
+    //   "all"          卖出整个背包
+    //   "inst|<实例号>" 卖单条（背包里点哪条卖哪条）
+    //   "fishId|count" 按种类卖最早钓到的 count 条（老接口，保留兼容）
+    //   回 "OK|gainedCoins|coins|soldCount"
+    C2S_FISH_SELL = 112,
+    S2C_FISH_SELL_RESP = 212,
 };
 
 inline std::uint32_t read_u32_le(const char* p) {
