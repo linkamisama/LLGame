@@ -62,7 +62,7 @@ public class GameClient : MonoBehaviour
 
     [Header("自动更新")]
     // 版本号用常量而非序列化字段：场景里残留的旧值会让客户端一直误判为旧版本
-    private const string ClientVersion = "1.0.9";
+    private const string ClientVersion = "1.0.10";
     private const string InternalFlagFileName = "internal.txt";
     /// <summary>内网包目录里带 internal.txt，构建脚本生成；外网包没有，才检查更新。</summary>
     private static bool IsInternalBuild
@@ -208,6 +208,10 @@ public class GameClient : MonoBehaviour
     private GameObject petBubble;
     private Text petBubbleText;
     private float petBubbleHideAt;
+    private GameObject unreadBadge;      // 宠物右上角的未读感叹号
+    private RectTransform unreadBadgeRt;
+    private Coroutine unreadBadgePulse;
+    private float lastMessageBounceAt = -10f;
     private SavedAccountFile rememberedAccounts;
 
     /// <summary>供外部读取当前连接状态文本。</summary>
@@ -321,7 +325,7 @@ public class GameClient : MonoBehaviour
             aboutText.text = "LLGame 桌宠客户端\n版本 v" + DisplayVersion
                 + "\n服务器 " + host + ":" + port
                 + "\n状态 " + status
-                + "\n\n双击宠物打开聊天\n右键双击宠物退出\nCtrl+H 最小化 / 还原窗口";
+                + "\n\n双击宠物打开聊天\n有新消息时右上角出现感叹号，点它即可查看\n右键双击宠物退出\nCtrl+H 最小化 / 还原窗口";
         aboutPanel.SetActive(true);
         overlayOpenedFrame = Time.frameCount;
         SetWindowMode(true, true);
@@ -1217,7 +1221,8 @@ public class GameClient : MonoBehaviour
                 break;
             case Cmd.S2C_NOTIFY:
                 Append("[系统] " + body);
-                NotifyPetNewMessage("系统", body);
+                // 系统公告（上线/离开等）只提示气泡，不计入未读
+                NotifyPetNewMessage("系统", body, false);
                 OnNotice?.Invoke(body);
                 break;
             case Cmd.S2C_PONG:
@@ -1260,6 +1265,7 @@ public class GameClient : MonoBehaviour
         {
             chatPanel.SetActive(false);
             petPanel.SetActive(true);
+            SetUnreadCount(0);
             idleFrameIndex = 0;
             idleFrameTimer = 0f;
             SetWindowMode(true, false);
@@ -1280,8 +1286,8 @@ public class GameClient : MonoBehaviour
         ClosePetMenu();
         CloseSettingsPanel();
         CloseAboutPanel();
-        // 打开聊天即视为已读：清掉未读计数并停止弹跳提醒
-        unreadChatCount = 0;
+        // 打开聊天即视为已读：清掉未读计数，右上角感叹号随之收起
+        SetUnreadCount(0);
         StopPetFeedback();
         HidePetBubble(false);
         if (petPanel != null) petPanel.SetActive(true);
@@ -1411,6 +1417,8 @@ public class GameClient : MonoBehaviour
     const float ChatStripHeight = 190f;
     const float BubbleWidth = 220f;
     const float BubbleHeight = 78f;
+    // 未读感叹号：贴在宠物右上角内侧，尺寸取窗口的 1/5 左右，够醒目又不挡脸
+    const float UnreadBadgeSize = 26f;
     // 设置/关于这类「正常窗口」开在宠物头顶，尺寸固定，不跟着宠物小窗一起缩放
     const float PanelWindowWidth = 360f;
     const float PanelWindowHeight = 320f;
@@ -1778,21 +1786,171 @@ public class GameClient : MonoBehaviour
         }
 
         lastPetTapTime = now;
-        // 有未读消息时由提醒循环接管弹跳，不再叠加单击反馈
-        if (reactOnClick && petImage != null && unreadChatCount == 0)
-        {
-            StopPetFeedback();
-            petFeedback = StartCoroutine(PetBounce());
-        }
+        // 新消息另有一次自动弹跳（PlayPetBounce），这里只负责手动单击的反馈
+        PlayPetBounce();
     }
 
-    /// <summary>桌宠态收到新消息：在头顶弹气泡。聊天条已经打开时消息直接进列表。</summary>
-    private void NotifyPetNewMessage(string who, string text)
+    /// <summary>让宠物弹一下；已有弹跳在进行时不叠加，避免缩放抖动。</summary>
+    private void PlayPetBounce()
     {
-        if (!bounceOnMessage) return;
+        if (!reactOnClick || petImage == null) return;
+        if (petFeedback != null) return;
+        petFeedback = StartCoroutine(PetBounce());
+    }
+
+    /// <summary>
+    /// 桌宠态收到新消息：头顶弹气泡，右上角亮起未读感叹号。聊天条已打开时消息直接进列表。
+    /// countUnread 为 false 时只弹气泡不留未读——「XX 上线 / 离开」这类系统公告
+    /// 不计入未读，否则玩家进出频道就会把感叹号一直点亮。
+    /// </summary>
+    private void NotifyPetNewMessage(string who, string text, bool countUnread = true)
+    {
         if (petPanel == null || !petPanel.activeSelf) return;
         if (chatPanel != null && chatPanel.activeSelf) return;
+
+        // 未读计数与气泡是两个独立开关：关掉气泡也照样留未读标记
+        if (countUnread) SetUnreadCount(unreadChatCount + 1);
+
+        // 连发消息只弹一次，间隔由 messageBounceInterval 控制，避免宠物一直在抖
+        if (Time.unscaledTime - lastMessageBounceAt >= Mathf.Max(0.05f, messageBounceInterval))
+        {
+            lastMessageBounceAt = Time.unscaledTime;
+            PlayPetBounce();
+        }
+
+        if (!bounceOnMessage) return;
         ShowPetBubble(who, text);
+    }
+
+    /// <summary>更新未读数并刷新感叹号；0 表示已读，隐藏标记。</summary>
+    private void SetUnreadCount(int value)
+    {
+        unreadChatCount = Mathf.Max(0, value);
+        RefreshUnreadBadge();
+    }
+
+    private void RefreshUnreadBadge()
+    {
+        bool show = unreadChatCount > 0 && petPanel != null && petPanel.activeSelf;
+        if (!show)
+        {
+            if (unreadBadgePulse != null)
+            {
+                StopCoroutine(unreadBadgePulse);
+                unreadBadgePulse = null;
+            }
+            if (unreadBadge != null)
+            {
+                if (unreadBadgeRt != null) unreadBadgeRt.localScale = Vector3.one;
+                unreadBadge.SetActive(false);
+            }
+            return;
+        }
+
+        EnsureUnreadBadge();
+        if (unreadBadge == null) return;
+        if (unreadBadge.activeSelf) return;
+        unreadBadge.SetActive(true);
+        unreadBadge.transform.SetAsLastSibling();   // 压在宠物图上，点击优先命中
+        if (unreadBadgePulse != null) StopCoroutine(unreadBadgePulse);
+        unreadBadgePulse = StartCoroutine(UnreadBadgePulse());
+    }
+
+    private void EnsureUnreadBadge()
+    {
+        if (unreadBadge != null || petPanel == null) return;
+
+        unreadBadge = new GameObject("UnreadBadge", typeof(RectTransform), typeof(CanvasRenderer),
+                                     typeof(Image), typeof(Button));
+        // 挂在 PetPanel 而不是 PetImage 下：宠物图上有 Button + 拖拽脚本，
+        // 挂成兄弟节点才能让感叹号先吃到点击，同时不触发宠物自己的单击/拖拽
+        unreadBadge.transform.SetParent(petPanel.transform, false);
+
+        unreadBadgeRt = unreadBadge.GetComponent<RectTransform>();
+        unreadBadgeRt.anchorMin = unreadBadgeRt.anchorMax = new Vector2(1f, 1f);
+        unreadBadgeRt.pivot = new Vector2(1f, 1f);
+        unreadBadgeRt.sizeDelta = new Vector2(UnreadBadgeSize, UnreadBadgeSize);
+        unreadBadgeRt.anchoredPosition = new Vector2(-1f, -1f);
+
+        Image img = unreadBadge.GetComponent<Image>();
+        img.sprite = CreateUnreadBadgeSprite();
+        img.color = Color.white;
+        img.raycastTarget = true;
+
+        Button button = unreadBadge.GetComponent<Button>();
+        button.transition = Selectable.Transition.None;
+        button.targetGraphic = img;
+        button.onClick.AddListener(OnUnreadBadgeClick);
+
+        unreadBadge.SetActive(false);
+    }
+
+    /// <summary>黑底白边白感叹号，32×32 像素图；跟宠物同为黑白像素风，不抢视线。</summary>
+    private static Sprite CreateUnreadBadgeSprite()
+    {
+        const int size = 32;
+        Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+        tex.filterMode = FilterMode.Point;
+        tex.wrapMode = TextureWrapMode.Clamp;
+
+        Color clear = new Color(0f, 0f, 0f, 0f);
+        Color edge = new Color(1f, 1f, 1f, 1f);        // 白色描边 + 感叹号
+        Color fill = new Color(0.11f, 0.11f, 0.13f, 1f); // 近黑底色
+        const float cx = 15.5f, cy = 15.5f;
+        const float rEdge = 15.2f, rFill = 12.6f;
+
+        for (int y = 0; y < size; y++)
+        {
+            for (int x = 0; x < size; x++)
+            {
+                float dx = x - cx, dy = y - cy;
+                float d = Mathf.Sqrt(dx * dx + dy * dy);
+                Color col = clear;
+                if (d <= rEdge) col = edge;
+                if (d <= rFill) col = fill;
+
+                // 感叹号：竖条 + 方点，都居中在 x=15.5
+                bool bar = Mathf.Abs(x - cx) <= 1.6f && y >= 18 && y <= 25;
+                bool dot = Mathf.Abs(x - cx) <= 1.8f && y >= 10 && y <= 14;
+                if ((bar || dot) && d <= rFill) col = edge;
+
+                tex.SetPixel(x, y, col);
+            }
+        }
+        tex.Apply();
+        return Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), 100f);
+    }
+
+    private IEnumerator UnreadBadgePulse()
+    {
+        if (unreadBadgeRt == null) yield break;
+
+        // 先弹一下引起注意
+        const float pop = 0.16f;
+        float t = 0f;
+        while (t < pop)
+        {
+            t += Time.unscaledDeltaTime;
+            unreadBadgeRt.localScale = Vector3.one * Mathf.Lerp(0.4f, 1f, Mathf.Clamp01(t / pop));
+            yield return null;
+        }
+        unreadBadgeRt.localScale = Vector3.one;
+
+        // 之后缓慢呼吸，直到点击读掉
+        while (unreadChatCount > 0 && unreadBadge != null && unreadBadge.activeSelf)
+        {
+            float k = (Mathf.Sin(Time.unscaledTime * 3.2f) + 1f) * 0.5f;
+            unreadBadgeRt.localScale = Vector3.one * (1f + 0.09f * k);
+            yield return null;
+        }
+        unreadBadgeRt.localScale = Vector3.one;
+        unreadBadgePulse = null;
+    }
+
+    private void OnUnreadBadgeClick()
+    {
+        // 点感叹号 = 打开聊天；未读会在 OpenChat 里清零，标记随之消失
+        OpenChat();
     }
 
     private void EnsurePetBubble()
@@ -1865,38 +2023,6 @@ public class GameClient : MonoBehaviour
         if (!resize || !loggedIn) return;
         if (chatPanel != null && chatPanel.activeSelf) return;
         SetWindowMode(true, true);
-    }
-
-    /// <summary>未读期间持续弹跳；一旦打开聊天（未读清零）就退出。</summary>
-    private IEnumerator PetNotifyLoop()
-    {
-        RectTransform rt = petImage.rectTransform;
-        const float hopDuration = 0.2f;
-        float pause = Mathf.Max(0.05f, messageBounceInterval);
-
-        while (unreadChatCount > 0 && petPanel != null && petPanel.activeSelf)
-        {
-            // 一次弹跳
-            float t = 0f;
-            while (t < hopDuration && unreadChatCount > 0)
-            {
-                t += Time.deltaTime;
-                float k = Mathf.Sin(Mathf.Clamp01(t / hopDuration) * Mathf.PI);
-                rt.localScale = petBaseScale * (1f + 0.14f * k);
-                yield return null;
-            }
-            rt.localScale = petBaseScale;
-
-            // 停顿后再跳下一轮
-            float wait = 0f;
-            while (wait < pause && unreadChatCount > 0)
-            {
-                wait += Time.deltaTime;
-                yield return null;
-            }
-        }
-        rt.localScale = petBaseScale;
-        petFeedback = null;
     }
 
     /// <summary>停止当前弹跳协程并把宠物缩放回初始大小。</summary>
