@@ -62,7 +62,7 @@ public class GameClient : MonoBehaviour
 
     [Header("自动更新")]
     // 版本号用常量而非序列化字段：场景里残留的旧值会让客户端一直误判为旧版本
-    private const string ClientVersion = "1.0.7";
+    private const string ClientVersion = "1.0.8";
     private const string InternalFlagFileName = "internal.txt";
     /// <summary>内网包目录里带 internal.txt，构建脚本生成；外网包没有，才检查更新。</summary>
     private static bool IsInternalBuild
@@ -157,6 +157,9 @@ public class GameClient : MonoBehaviour
     private Text settingsOpacityValueText;
     private Text aboutText;
     private Coroutine menuOpenCoroutine;
+    // 点菜单项打开面板的那一帧，鼠标按下事件还没结束，不能让「点外面关闭」把它立刻关掉
+    private int overlayOpenedFrame = -1;
+    private float overlayOpenedTime = -1f;
 
     // ---------------------------------------------------------------- 自动更新
     private const string LatestReleaseApi = "https://api.github.com/repos/linkamisama/LLGame/releases/latest";
@@ -240,8 +243,8 @@ public class GameClient : MonoBehaviour
         if (!loggedIn) return;
         if (petMenu != null && petMenu.activeSelf) return;
         if (chatPanel != null && chatPanel.activeSelf) return;
-        CloseSettingsPanel();
-        CloseAboutPanel();
+        HideSettingsPanel();
+        HideAboutPanel();
         if (menuOpenCoroutine != null) StopCoroutine(menuOpenCoroutine);
         menuOpenCoroutine = StartCoroutine(OpenPetMenuAfterDelay());
     }
@@ -270,36 +273,48 @@ public class GameClient : MonoBehaviour
     private void ClosePetMenu()
     {
         CancelPetRightClickMenu();
-        if (petMenu == null || !petMenu.activeSelf) return;
+        if (HidePetMenu()) SetWindowMode(true, true);
+    }
+
+    private bool HidePetMenu()
+    {
+        if (petMenu == null || !petMenu.activeSelf) return false;
         petMenu.SetActive(false);
-        SetWindowMode(true, true);
+        return true;
     }
 
     /// <summary>菜单项「设置…」：选中后才打开设置面板。</summary>
     private void OpenSettingsPanel()
     {
-        ClosePetMenu();
-        CloseAboutPanel();
+        HidePetMenu();     // 只藏菜单，不立刻缩窗，避免设置面板先被压进宠物小窗再弹出来
+        HideAboutPanel();
         if (settingsPanel == null) BuildSettingsPanel();
         if (settingsPanel == null) return;
         if (settingsOpacitySlider != null) settingsOpacitySlider.SetValueWithoutNotify(chatOpacity);
         UpdateOpacityLabel();
         settingsPanel.SetActive(true);
+        overlayOpenedFrame = Time.frameCount;
+        overlayOpenedTime = Time.unscaledTime;
         SetWindowMode(true, true);
     }
 
     private void CloseSettingsPanel()
     {
-        if (settingsPanel == null || !settingsPanel.activeSelf) return;
+        if (HideSettingsPanel()) SetWindowMode(true, true);
+    }
+
+    private bool HideSettingsPanel()
+    {
+        if (settingsPanel == null || !settingsPanel.activeSelf) return false;
         settingsPanel.SetActive(false);
-        SetWindowMode(true, true);
+        return true;
     }
 
     /// <summary>菜单项「关于…」：选中后才打开关于面板。</summary>
     private void OpenAboutPanel()
     {
-        ClosePetMenu();
-        CloseSettingsPanel();
+        HidePetMenu();
+        HideSettingsPanel();
         if (aboutPanel == null) BuildAboutPanel();
         if (aboutPanel == null) return;
         if (aboutText != null)
@@ -308,14 +323,20 @@ public class GameClient : MonoBehaviour
                 + "\n状态 " + status
                 + "\n\n双击宠物打开聊天\n右键双击宠物退出";
         aboutPanel.SetActive(true);
+        overlayOpenedFrame = Time.frameCount;
         SetWindowMode(true, true);
     }
 
     private void CloseAboutPanel()
     {
-        if (aboutPanel == null || !aboutPanel.activeSelf) return;
+        if (HideAboutPanel()) SetWindowMode(true, true);
+    }
+
+    private bool HideAboutPanel()
+    {
+        if (aboutPanel == null || !aboutPanel.activeSelf) return false;
         aboutPanel.SetActive(false);
-        SetWindowMode(true, true);
+        return true;
     }
 
     private void UpdateOpacityLabel()
@@ -365,13 +386,19 @@ public class GameClient : MonoBehaviour
         return text;
     }
 
-    private GameObject CreateOverlayPanel(string name)
+    /// <summary>
+    /// 宠物头顶的浮层。宽高直接按像素写死（Canvas 参考分辨率就等于窗口像素），
+    /// 这样宠物小窗怎么变，面板都不会跟着一起缩放变形。
+    /// </summary>
+    private GameObject CreateOverlayPanel(string name, float width, float height)
     {
         GameObject go = new GameObject(name, typeof(RectTransform), typeof(Image));
         go.transform.SetParent(uiRoot.transform, false);
         RectTransform rt = go.GetComponent<RectTransform>();
-        SetRect(rt, Vector2.zero, Vector2.one,
-            new Vector2(6f, PetWindowHeight + 6f), new Vector2(-6f, -6f), new Vector2(0.5f, 0.5f));
+        rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0f);
+        rt.pivot = new Vector2(0.5f, 0f);
+        rt.anchoredPosition = new Vector2(0f, PetWindowHeight);
+        rt.sizeDelta = new Vector2(width, height);
         Image bg = go.GetComponent<Image>();
         bg.color = new Color(0.1f, 0.11f, 0.14f, 0.97f);
         bg.raycastTarget = true;
@@ -404,8 +431,8 @@ public class GameClient : MonoBehaviour
         GameObject go = new GameObject("CloseButton", typeof(RectTransform), typeof(Image), typeof(Button));
         go.transform.SetParent(parent, false);
         RectTransform rt = go.GetComponent<RectTransform>();
-        SetRect(rt, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
-            new Vector2(-48f, 10f), new Vector2(48f, 40f), new Vector2(0.5f, 0f));
+        SetRect(rt, new Vector2(1f, 0f), new Vector2(1f, 0f),
+            new Vector2(-100f, 12f), new Vector2(-12f, 42f), new Vector2(1f, 0f));
         Image img = go.GetComponent<Image>();
         img.color = new Color(0.22f, 0.26f, 0.34f, 1f);
         img.raycastTarget = true;
@@ -435,7 +462,7 @@ public class GameClient : MonoBehaviour
     {
         if (petMenu != null || uiRoot == null) return;
 
-        petMenu = CreateOverlayPanel("PetMenu");
+        petMenu = CreateOverlayPanel("PetMenu", ChatWindowWidth - 12f, ChatStripHeight - 12f);
         Text title = CreateMenuText(petMenu.transform, "Title", "菜单", 16, TextAnchor.MiddleLeft);
         SetRect(title.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
             new Vector2(12f, -30f), new Vector2(-12f, -6f), new Vector2(0.5f, 1f));
@@ -452,36 +479,48 @@ public class GameClient : MonoBehaviour
 
     /// <summary>
     /// 菜单项「设置…」对应的通用设置界面。
-    /// 以后新增设置项：在这个面板里按同样的行布局继续往下排即可。
+    /// 这是一个固定尺寸的正常窗口，开在宠物头顶，不会跟着宠物小窗缩放。
+    /// 以后新增设置项：在卡片里按同样的行布局继续往下排即可。
     /// </summary>
     private void BuildSettingsPanel()
     {
         if (settingsPanel != null || uiRoot == null) return;
-        GameObject go = CreateOverlayPanel("SettingsPanel");
+        GameObject go = CreateOverlayPanel("SettingsPanel", PanelWindowWidth - 12f, PanelWindowHeight - 12f);
         settingsPanel = go;
 
-        Text title = CreateMenuText(go.transform, "Title", "设置", 17, TextAnchor.MiddleLeft);
+        // 标题栏 + 分隔线
+        Text title = CreateMenuText(go.transform, "Title", "设置", 16, TextAnchor.MiddleLeft);
         SetRect(title.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
-            new Vector2(10f, -30f), new Vector2(-10f, -6f), new Vector2(0.5f, 1f));
+            new Vector2(16f, -42f), new Vector2(-16f, -6f), new Vector2(0.5f, 1f));
+
+        Image divider = CreateImage(go.transform, "Divider", new Color(1f, 1f, 1f, 0.08f), false);
+        SetRect(divider.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
+            new Vector2(12f, -46f), new Vector2(-12f, -45f), new Vector2(0.5f, 1f));
 
         // 分组标题：以后可以继续加「通用」「消息」「快捷键」等分组
         Text section = CreateMenuText(go.transform, "SectionUI", "界面", 11, TextAnchor.MiddleLeft);
         section.color = new Color(0.62f, 0.66f, 0.74f, 1f);
         SetRect(section.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
-            new Vector2(12f, -50f), new Vector2(-12f, -34f), new Vector2(0.5f, 1f));
+            new Vector2(16f, -70f), new Vector2(-16f, -54f), new Vector2(0.5f, 1f));
 
-        Text label = CreateMenuText(go.transform, "OpacityLabel", "聊天栏透明度", 14, TextAnchor.MiddleLeft);
+        // 设置项卡片
+        Image card = CreateImage(go.transform, "InterfaceCard", new Color(0.145f, 0.16f, 0.195f, 1f), false);
+        SetRect(card.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
+            new Vector2(12f, -168f), new Vector2(-12f, -76f), new Vector2(0.5f, 1f));
+
+        Text label = CreateMenuText(card.transform, "OpacityLabel", "聊天栏透明度", 13, TextAnchor.MiddleLeft);
         SetRect(label.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
-            new Vector2(12f, -74f), new Vector2(-60f, -54f), new Vector2(0.5f, 1f));
+            new Vector2(12f, -30f), new Vector2(-64f, -6f), new Vector2(0.5f, 1f));
 
-        settingsOpacityValueText = CreateMenuText(go.transform, "Value", chatOpacity.ToString("P0"), 14, TextAnchor.MiddleRight);
+        settingsOpacityValueText = CreateMenuText(card.transform, "Value", chatOpacity.ToString("P0"), 13, TextAnchor.MiddleRight);
+        settingsOpacityValueText.color = new Color(0.55f, 0.78f, 1f, 1f);
         SetRect(settingsOpacityValueText.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
-            new Vector2(-56f, -74f), new Vector2(-12f, -54f), new Vector2(0.5f, 1f));
+            new Vector2(-64f, -30f), new Vector2(-12f, -6f), new Vector2(0.5f, 1f));
 
         // Slider 根节点自带透明 Image 负责接收拖动
-        Image sliderRoot = CreateImage(go.transform, "OpacitySlider", new Color(0f, 0f, 0f, 0f), true);
+        Image sliderRoot = CreateImage(card.transform, "OpacitySlider", new Color(0f, 0f, 0f, 0f), true);
         SetRect(sliderRoot.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
-            new Vector2(14f, -100f), new Vector2(-14f, -78f), new Vector2(0.5f, 1f));
+            new Vector2(12f, -68f), new Vector2(-12f, -38f), new Vector2(0.5f, 1f));
         Slider slider = sliderRoot.gameObject.AddComponent<Slider>();
         slider.minValue = 0.15f;
         slider.maxValue = 1f;
@@ -489,7 +528,7 @@ public class GameClient : MonoBehaviour
         slider.direction = Slider.Direction.LeftToRight;
 
         RectTransform fillArea = CreateRect(sliderRoot.transform, "Fill Area");
-        SetRect(fillArea, Vector2.zero, Vector2.one, new Vector2(6f, 6f), new Vector2(-6f, -6f), new Vector2(0.5f, 0.5f));
+        SetRect(fillArea, Vector2.zero, Vector2.one, new Vector2(6f, 8f), new Vector2(-6f, -8f), new Vector2(0.5f, 0.5f));
         Image fill = CreateImage(fillArea, "Fill", new Color(0.3f, 0.6f, 0.95f, 0.95f), false);
         SetRect(fill.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero, new Vector2(0.5f, 0.5f));
 
@@ -498,7 +537,7 @@ public class GameClient : MonoBehaviour
         Image handle = CreateImage(handleArea, "Handle", new Color(0.9f, 0.93f, 1f, 1f), false);
         handle.rectTransform.anchorMin = handle.rectTransform.anchorMax = new Vector2(0f, 0.5f);
         handle.rectTransform.pivot = new Vector2(0.5f, 0.5f);
-        handle.rectTransform.sizeDelta = new Vector2(14f, 20f);
+        handle.rectTransform.sizeDelta = new Vector2(14f, 22f);
 
         slider.fillRect = fill.rectTransform;
         slider.handleRect = handle.rectTransform;
@@ -511,11 +550,16 @@ public class GameClient : MonoBehaviour
             UpdateOpacityLabel();
         });
 
-        Text hint = CreateMenuText(go.transform, "Hint", "整个聊天界面（含按钮）一起变透明\n低于 45% 自动白底黑字", 11, TextAnchor.UpperLeft);
-        hint.color = new Color(0.68f, 0.71f, 0.78f, 1f);
+        Text hint = CreateMenuText(go.transform, "Hint", "整个聊天界面（含按钮）一起变透明，低于 45% 自动白底黑字。", 11, TextAnchor.UpperLeft);
+        hint.color = new Color(0.55f, 0.58f, 0.66f, 1f);
         hint.horizontalOverflow = HorizontalWrapMode.Wrap;
         SetRect(hint.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
-            new Vector2(12f, -138f), new Vector2(-12f, -104f), new Vector2(0.5f, 1f));
+            new Vector2(14f, -216f), new Vector2(-14f, -176f), new Vector2(0.5f, 1f));
+
+        Text footer = CreateMenuText(go.transform, "Footer", "LLGame v" + DisplayVersion, 10, TextAnchor.MiddleLeft);
+        footer.color = new Color(0.5f, 0.53f, 0.6f, 1f);
+        SetRect(footer.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 0f),
+            new Vector2(14f, 12f), new Vector2(-110f, 30f), new Vector2(0.5f, 0f));
 
         CreatePanelCloseButton(go.transform).onClick.AddListener(CloseSettingsPanel);
         AssignMenuFont(go);
@@ -526,16 +570,20 @@ public class GameClient : MonoBehaviour
     private void BuildAboutPanel()
     {
         if (aboutPanel != null || uiRoot == null) return;
-        GameObject go = CreateOverlayPanel("AboutPanel");
+        GameObject go = CreateOverlayPanel("AboutPanel", PanelWindowWidth - 12f, PanelWindowHeight - 12f);
         aboutPanel = go;
 
         Text title = CreateMenuText(go.transform, "Title", "关于", 16, TextAnchor.MiddleLeft);
         SetRect(title.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
-            new Vector2(12f, -30f), new Vector2(-12f, -6f), new Vector2(0.5f, 1f));
+            new Vector2(16f, -42f), new Vector2(-16f, -6f), new Vector2(0.5f, 1f));
+
+        Image divider = CreateImage(go.transform, "Divider", new Color(1f, 1f, 1f, 0.08f), false);
+        SetRect(divider.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
+            new Vector2(12f, -46f), new Vector2(-12f, -45f), new Vector2(0.5f, 1f));
 
         aboutText = CreateMenuText(go.transform, "Body", "", 13, TextAnchor.UpperLeft);
         SetRect(aboutText.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 1f),
-            new Vector2(14f, 48f), new Vector2(-14f, -38f), new Vector2(0.5f, 0.5f));
+            new Vector2(18f, 54f), new Vector2(-18f, -58f), new Vector2(0.5f, 0.5f));
         aboutText.horizontalOverflow = HorizontalWrapMode.Wrap;
 
         CreatePanelCloseButton(go.transform).onClick.AddListener(CloseAboutPanel);
@@ -1299,11 +1347,18 @@ public class GameClient : MonoBehaviour
         if (menuOn || settingsOn || aboutOn)
         {
             GameObject overlay = settingsOn ? settingsPanel : (aboutOn ? aboutPanel : petMenu);
+            bool dialogOn = settingsOn || aboutOn;
             bool outside = false;
-            if (Input.GetMouseButtonDown(0))
+            // 刚弹出的这一小段时间内不放行「点外面关闭」：菜单项是鼠标抬起时才回调的，
+            // 这一下点击会被误判成“点在外面”，面板会瞬间被关掉。
+            bool justOpened = Time.frameCount == overlayOpenedFrame
+                || Time.unscaledTime - overlayOpenedTime < 0.4f;
+            if (Input.GetMouseButtonDown(0) && !justOpened)
             {
                 RectTransform overlayRt = overlay.GetComponent<RectTransform>();
                 outside = overlayRt != null && !RectTransformUtility.RectangleContainsScreenPoint(overlayRt, Input.mousePosition);
+                // 设置/关于是宠物头顶的正常窗口：只有点到宠物身上才收起，别被误点一下关掉
+                if (dialogOn) outside = outside && Input.mousePosition.y <= PetWindowHeight + 6f;
             }
             if (Input.GetKeyDown(KeyCode.Escape) || outside)
             {
@@ -1351,23 +1406,31 @@ public class GameClient : MonoBehaviour
     const float ChatStripHeight = 190f;
     const float BubbleWidth = 220f;
     const float BubbleHeight = 78f;
+    // 设置/关于这类「正常窗口」开在宠物头顶，尺寸固定，不跟着宠物小窗一起缩放
+    const float PanelWindowWidth = 360f;
+    const float PanelWindowHeight = 320f;
 
     /// <summary>桌宠小窗，或在宠物头顶展开聊天条。编辑器里只改布局，不改系统窗口。</summary>
     private void SetWindowMode(bool petOnly, bool keepBottom)
     {
         LayoutPetChrome(petOnly);
         LayoutBubble();
-        bool menuOn = (petMenu != null && petMenu.activeSelf)
-            || (settingsPanel != null && settingsPanel.activeSelf)
-            || (aboutPanel != null && aboutPanel.activeSelf);
+        bool settingsOn = settingsPanel != null && settingsPanel.activeSelf;
+        bool aboutOn = aboutPanel != null && aboutPanel.activeSelf;
+        bool dialogOn = settingsOn || aboutOn;
+        bool menuOn = (petMenu != null && petMenu.activeSelf) || dialogOn;
         bool bubbleOn = petOnly && petBubble != null && petBubble.activeSelf;
 #if !UNITY_EDITOR && UNITY_STANDALONE_WIN
-        // 菜单打开时借用聊天条的窗口尺寸，宠物仍在底部，菜单位于上方
+        // 设置/关于用固定的正常窗口；菜单和聊天条借用宠物上方的窄条
         bool roomForPanel = !petOnly || menuOn;
-        float width = roomForPanel ? ChatWindowWidth : (bubbleOn ? BubbleWidth : PetWindowWidth);
-        float height = roomForPanel
-            ? PetWindowHeight + ChatStripHeight
-            : (bubbleOn ? PetWindowHeight + BubbleHeight : PetWindowHeight);
+        float width = dialogOn
+            ? PanelWindowWidth
+            : (roomForPanel ? ChatWindowWidth : (bubbleOn ? BubbleWidth : PetWindowWidth));
+        float height = dialogOn
+            ? PetWindowHeight + PanelWindowHeight
+            : (roomForPanel
+                ? PetWindowHeight + ChatStripHeight
+                : (bubbleOn ? PetWindowHeight + BubbleHeight : PetWindowHeight));
         if (canvasScaler != null)
             canvasScaler.referenceResolution = new Vector2(width, height);
         TransparentWindow tw = FindObjectOfType<TransparentWindow>();
