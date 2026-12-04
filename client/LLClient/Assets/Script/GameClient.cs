@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
@@ -21,7 +21,7 @@ using UnityEngine.UI;
 /// 网络收包在后台线程，通过主线程队列派发，避免 Unity API 跨线程报错。
 /// </summary>
 [DisallowMultipleComponent]
-public class GameClient : MonoBehaviour
+public partial class GameClient : MonoBehaviour
 {
     [Header("服务器地址")]
     public string host = "106.52.75.214";
@@ -48,7 +48,7 @@ public class GameClient : MonoBehaviour
     public float doubleClickThreshold = 0.35f;
 
     [Header("消息提醒")]
-    [Tooltip("桌宠态收到新消息时，在宠物头顶弹出气泡")]
+    [Tooltip("桌宠态收到新消息时让宠物抖一下（不再弹文字气泡，只亮未读感叹号）")]
     public bool bounceOnMessage = true;
     [Tooltip("每轮弹跳之间的停顿（秒）")]
     public float messageBounceInterval = 0.7f;
@@ -62,7 +62,7 @@ public class GameClient : MonoBehaviour
 
     [Header("自动更新")]
     // 版本号用常量而非序列化字段：场景里残留的旧值会让客户端一直误判为旧版本
-    private const string ClientVersion = "1.0.10";
+    private const string ClientVersion = "1.2.7";
     private const string InternalFlagFileName = "internal.txt";
     /// <summary>内网包目录里带 internal.txt，构建脚本生成；外网包没有，才检查更新。</summary>
     private static bool IsInternalBuild
@@ -93,6 +93,20 @@ public class GameClient : MonoBehaviour
         public const ushort S2C_REGISTER_RESP = 203;
         public const ushort C2S_ACCOUNT_LOGIN = 106;
         public const ushort S2C_ACCOUNT_LOGIN_RESP = 204;
+
+        // 钓鱼与背包：计时和抽鱼都由服务端裁决
+        public const ushort C2S_FISH_CAST = 109;
+        public const ushort S2C_FISH_CAST_RESP = 209;
+        public const ushort C2S_FISH_SETTLE = 110;
+        public const ushort S2C_FISH_RESULT = 210;
+        public const ushort C2S_BAG_QUERY = 111;
+        public const ushort S2C_BAG_DATA = 211;
+        public const ushort C2S_FISH_SELL = 112;
+        public const ushort S2C_FISH_SELL_RESP = 212;
+
+        // 版本推送：登录成功时服务器主动下发，检测到发新版时再推一次
+        public const ushort C2S_VERSION_QUERY = 113;
+        public const ushort S2C_VERSION_INFO = 213;
     }
 
     private TcpClient tcp;
@@ -185,6 +199,23 @@ public class GameClient : MonoBehaviour
     private string UpdateZipPath { get { return Path.Combine(UpdateDirectory, UpdateZipName); } }
     private string UpdateLogPath { get { return Path.Combine(UpdateDirectory, "update.log"); } }
 
+    // ---- 服务端版本推送（113/213）----
+    // 服务器读 update.txt 登记最新版本，登录成功和心跳时主动推过来；
+    // 客户端拿版本号比本地 ClientVersion，高的就弹更新窗，点了才下载。
+    private const float UpdatePanelWidth = 420f;
+    private const float UpdatePanelHeight = 250f;
+
+    private GameObject updatePanel;
+    private Text updateTitleText;
+    private Text updateNotesText;
+    private Text updateStatusText;
+    private Button updateNowButton;     // 更新窗只有一个操作：立即更新
+    private bool updateDownloading;
+    private bool gotServerVersion;      // 收到过服务端的有效版本号，GitHub 兜底就不用跑了
+    private string updateRemoteVersion = "";
+    private string updateDownloadUrl = "";
+    private string updateNotes = "";
+
 #if UNITY_STANDALONE_WIN && !UNITY_EDITOR
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
@@ -205,9 +236,6 @@ public class GameClient : MonoBehaviour
     private Coroutine petFeedback;
     private Vector3 petBaseScale = Vector3.one;
     private int unreadChatCount;   // 仅桌宠态收到、尚未在聊天页看过的消息数
-    private GameObject petBubble;
-    private Text petBubbleText;
-    private float petBubbleHideAt;
     private GameObject unreadBadge;      // 宠物右上角的未读感叹号
     private RectTransform unreadBadgeRt;
     private Coroutine unreadBadgePulse;
@@ -234,9 +262,29 @@ public class GameClient : MonoBehaviour
         if (!resetChatOpacityOnStart && PlayerPrefs.HasKey(ChatOpacityKey))
             chatOpacity = PlayerPrefs.GetFloat(ChatOpacityKey, chatOpacity);
         ApplyChatOpacity(chatOpacity);
+        ApplyCommandLineOverrides();
         BuildPetMenu();
         Connect();
         if (!IsInternalBuild) StartCoroutine(CheckUpdateRoutine());
+        // 临时自测：LLGAME_AUTOTEST=1 时自动登录并打开图鉴，方便截图验证布局
+        if (System.Environment.GetEnvironmentVariable("LLGAME_AUTOTEST") == "1")
+            Invoke("DebugAutoLogin", 1.5f);
+    }
+
+    /// <summary>
+    /// 支持 LLClient.exe -host 127.0.0.1 -port 9000 临时改连别的服务器，
+    /// 方便本机联调，不用改动 prefab 里的正式地址。
+    /// </summary>
+    private void ApplyCommandLineOverrides()
+    {
+        string[] args = System.Environment.GetCommandLineArgs();
+        for (int i = 0; i < args.Length - 1; i++)
+        {
+            if (args[i] == "-host" && !string.IsNullOrEmpty(args[i + 1]))
+                host = args[i + 1];
+            else if (args[i] == "-port" && int.TryParse(args[i + 1], out int p) && p > 0 && p < 65536)
+                port = p;
+        }
     }
 
     // ---------------------------------------------------------------- 宠物右键菜单
@@ -245,8 +293,14 @@ public class GameClient : MonoBehaviour
     public void OnPetRightClick()
     {
         if (!loggedIn) return;
+        if (IsUpdatePanelOpen()) return;                 // 更新窗期间不给开菜单
         if (petMenu != null && petMenu.activeSelf) return;
-        if (chatPanel != null && chatPanel.activeSelf) return;
+
+        // 聊天、钓鱼、图鉴开着时也允许弹菜单：先把它们收回桌宠态再弹。
+        // 这几个界面都比菜单高，直接叠加会把菜单压在下面或撑错窗口尺寸。
+        if (chatPanel != null && chatPanel.activeSelf) ShowPetAgain();
+        HideBestiaryPanel();
+        HideBackpackPanel();
         HideSettingsPanel();
         HideAboutPanel();
         if (menuOpenCoroutine != null) StopCoroutine(menuOpenCoroutine);
@@ -266,6 +320,7 @@ public class GameClient : MonoBehaviour
         yield return new WaitForSecondsRealtime(0.45f);
         menuOpenCoroutine = null;
         if (!loggedIn) yield break;
+        if (IsUpdatePanelOpen()) yield break;            // 更新窗优先级最高
         if (settingsPanel != null && settingsPanel.activeSelf) yield break;
         if (aboutPanel != null && aboutPanel.activeSelf) yield break;
         if (petMenu == null) BuildPetMenu();
@@ -466,14 +521,18 @@ public class GameClient : MonoBehaviour
     {
         if (petMenu != null || uiRoot == null) return;
 
-        petMenu = CreateOverlayPanel("PetMenu", ChatWindowWidth - 12f, ChatStripHeight - 12f);
+        petMenu = CreateOverlayPanel("PetMenu", ChatWindowWidth - 12f, PetMenuHeight);
         Text title = CreateMenuText(petMenu.transform, "Title", "菜单", 16, TextAnchor.MiddleLeft);
         SetRect(title.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
             new Vector2(12f, -30f), new Vector2(-12f, -6f), new Vector2(0.5f, 1f));
 
-        CreateMenuItem(petMenu.transform, "SettingsItem", "设置…", 36f, 46f, OpenSettingsPanel);
-        CreateMenuItem(petMenu.transform, "AboutItem", "关于…", 86f, 46f, OpenAboutPanel);
-        CreateMenuItem(petMenu.transform, "QuitItem", "退出", 136f, 36f, Application.Quit);
+        Button fishItem = CreateMenuItem(petMenu.transform, "FishingItem", "钓鱼…", 36f, 46f, OpenFishingPanel);
+        fishingMenuLabel = fishItem.GetComponentInChildren<Text>();
+        CreateMenuItem(petMenu.transform, "BestiaryItem", "鱼图鉴…", 86f, 46f, OpenBestiaryPanel);
+        CreateMenuItem(petMenu.transform, "BackpackItem", "鱼背包…", 136f, 46f, OpenBackpackPanel);
+        CreateMenuItem(petMenu.transform, "SettingsItem", "设置…", 186f, 46f, OpenSettingsPanel);
+        CreateMenuItem(petMenu.transform, "AboutItem", "关于…", 236f, 46f, OpenAboutPanel);
+        CreateMenuItem(petMenu.transform, "QuitItem", "退出", 286f, 36f, Application.Quit);
         AssignMenuFont(petMenu);
         petMenu.SetActive(false);
 
@@ -602,13 +661,219 @@ public class GameClient : MonoBehaviour
 
     // ---------------------------------------------------------------- 自动更新
 
+    // ---------------------------------------------------------------- 版本推送与更新弹窗
+
     /// <summary>
-    /// 启动时静默检查 GitHub 最新 Release：版本更高就后台下载 win64 zip，
-    /// 下载完弹窗让用户确认，确认后拉起内联 PowerShell 脚本替换文件并重启。
-    /// 网络失败一律静默跳过，不影响正常登录聊天。
+    /// 服务端版本通知：body = "OK|latest|url|notes|forced"。
+    /// 只有比本地 ClientVersion 新才弹窗；同版本或空版本直接忽略。
+    /// </summary>
+    private void OnVersionInfo(string body)
+    {
+        if (!IsOk(body)) return;
+
+        string[] p = body.Split('|');
+        string remote = NormalizeVersion(p.Length > 1 ? p[1] : "");
+        if (string.IsNullOrEmpty(remote)) return;      // 服务端没登记版本
+
+        gotServerVersion = true;                        // 有效版本，GitHub 兜底不用跑了
+
+        string local = NormalizeVersion(ClientVersion);
+        if (CompareVersion(remote, local) <= 0) return; // 已是最新
+        if (updateDownloading) return;
+        if (updatePanel != null && updatePanel.activeSelf) return;  // 已经弹着了
+
+        updateRemoteVersion = remote;
+        updateDownloadUrl = p.Length > 2 ? p[2] : "";
+        updateNotes = p.Length > 3 ? p[3].Replace("\\n", "\n") : "";
+        // 第 5 位 forced 保留在协议里但客户端不再区分：更新窗一律只有「立即更新」。
+
+        Debug.Log("[Update] 服务端推送新版本 " + remote + "，本地 " + local + "，弹出强制更新");
+        ShowUpdatePanel();
+        // 极端情况：推送比 UI 初始化还早（uiRoot 还没建），稍后补弹一次
+        if (updatePanel == null) Invoke("RetryShowUpdatePanel", 1f);
+    }
+
+    private void RetryShowUpdatePanel()
+    {
+        if (updatePanel != null && updatePanel.activeSelf) return;
+        if (string.IsNullOrEmpty(updateRemoteVersion)) return;
+        ShowUpdatePanel();
+    }
+
+    private void BuildUpdatePanel()
+    {
+        if (updatePanel != null || uiRoot == null) return;
+
+        // 铺满整条 strip（不像设置面板那样留 6px 缝）：窗口是透明的，
+        // 留缝会把桌面内容露出来，看着像面板没对齐。
+        GameObject go = CreateOverlayPanel("UpdatePanel", UpdatePanelWidth, UpdatePanelHeight);
+        updatePanel = go;
+
+        updateTitleText = CreateMenuText(go.transform, "Title", "发现新版本", 16, TextAnchor.MiddleLeft);
+        updateTitleText.color = new Color(1f, 0.86f, 0.45f, 1f);
+        SetRect(updateTitleText.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
+            new Vector2(18f, -42f), new Vector2(-18f, -6f), new Vector2(0.5f, 1f));
+
+        Image divider = CreateImage(go.transform, "Divider", new Color(1f, 1f, 1f, 0.08f), false);
+        SetRect(divider.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
+            new Vector2(12f, -46f), new Vector2(-12f, -45f), new Vector2(0.5f, 1f));
+
+        updateNotesText = CreateMenuText(go.transform, "Notes", "", 13, TextAnchor.UpperLeft);
+        updateNotesText.color = new Color(0.88f, 0.90f, 0.94f, 1f);
+        updateNotesText.horizontalOverflow = HorizontalWrapMode.Wrap;
+        // 底部锚点 + 固定高度：更新说明区域从按钮上方一直到分隔线
+        SetRect(updateNotesText.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 1f),
+            new Vector2(18f, 86f), new Vector2(-18f, -56f), new Vector2(0.5f, 0.5f));
+
+        updateStatusText = CreateMenuText(go.transform, "Status", "", 12, TextAnchor.MiddleLeft);
+        updateStatusText.color = new Color(0.66f, 0.86f, 1f, 1f);
+        SetRect(updateStatusText.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 0f),
+            new Vector2(18f, 58f), new Vector2(-18f, 84f), new Vector2(0.5f, 0f));
+
+        // 更新窗只提供「立即更新」一个操作，按钮横跨整条宽度，没有「稍后」可点。
+        updateNowButton = MakePanelButton(go.transform, "NowButton", "立即更新",
+            new Vector2(18f, 18f), new Vector2(UpdatePanelWidth - 18f, 50f),
+            new Color(0.42f, 0.31f, 0.12f, 1f), () => StartUpdateDownload());
+
+        AssignMenuFont(go);
+        go.SetActive(false);
+    }
+
+    private void ShowUpdatePanel()
+    {
+        if (updatePanel == null) BuildUpdatePanel();
+        if (updatePanel == null) return;
+
+        if (updateTitleText != null)
+            updateTitleText.text = "发现新版本 v" + updateRemoteVersion;
+        if (updateNotesText != null)
+            updateNotesText.text = string.IsNullOrEmpty(updateNotes)
+                ? "新版本已发布，点击下方按钮升级。"
+                : (updateNotes.Length > 220 ? updateNotes.Substring(0, 220) + "…" : updateNotes);
+        if (updateStatusText != null)
+            updateStatusText.text = "必须更新到最新版本才能继续游戏";
+        if (updateNowButton != null)
+            updateNowButton.interactable = true;
+
+        // 弹更新时把其它界面全收起来，玩家只能面对这一个按钮
+        StopFishing("强制更新弹窗");
+        HideBestiaryPanel();
+        HideBackpackPanel();
+        CloseSettingsPanel();
+        CloseAboutPanel();
+        ClosePetMenu();
+        if (chatPanel != null && chatPanel.activeSelf) ShowPetAgain();
+
+        updatePanel.SetActive(true);
+        updatePanel.transform.SetAsLastSibling();
+        SetWindowMode(true, true);
+        if (System.Environment.GetEnvironmentVariable("LLGAME_AUTOTEST") == "1")
+        {
+            RectTransform rt = updatePanel.GetComponent<RectTransform>();
+            RectTransform nowRt = updateNowButton != null
+                ? updateNowButton.GetComponent<RectTransform>() : null;
+            Debug.Log("[Update] 弹窗显示 active=" + updatePanel.activeSelf +
+                      " panel=" + rt.rect + " uiRoot=" + (uiRoot != null) +
+                      " window=" + (canvasScaler != null ? canvasScaler.referenceResolution.ToString() : "?") +
+                      " nowMin=" + (nowRt != null ? nowRt.offsetMin.ToString() : "?") +
+                      " nowMax=" + (nowRt != null ? nowRt.offsetMax.ToString() : "?") +
+                      " nowRect=" + (nowRt != null ? nowRt.rect.ToString() : "?"));
+            if (uiRoot != null)
+            {
+                for (int i = 0; i < uiRoot.transform.childCount; i++)
+                {
+                    Transform ch = uiRoot.transform.GetChild(i);
+                    if (!ch.gameObject.activeSelf) continue;
+                    RectTransform crt = ch as RectTransform;
+                    Debug.Log("[UI] 子节点 " + ch.name + " rect=" + (crt != null ? crt.rect.ToString() : "?") +
+                              " pos=" + (crt != null ? crt.anchoredPosition.ToString() : "?"));
+                }
+            }
+        }
+    }
+
+    /// <summary>更新窗打开期间不允许任何其它操作，这里只判断它是否正占据界面。</summary>
+    private bool IsUpdatePanelOpen()
+    {
+        return updatePanel != null && updatePanel.activeSelf;
+    }
+
+    private void StartUpdateDownload()
+    {
+        if (updateDownloading) return;
+        if (string.IsNullOrEmpty(updateDownloadUrl))
+        {
+            if (updateStatusText != null)
+                updateStatusText.text = "服务端没有提供下载地址，请稍后再试";
+            return;
+        }
+        StartCoroutine(DownloadUpdateRoutine());
+    }
+
+    private IEnumerator DownloadUpdateRoutine()
+    {
+        updateDownloading = true;
+        if (updateNowButton != null) updateNowButton.interactable = false;
+        if (updateStatusText != null) updateStatusText.text = "正在下载 0.0 MB";
+
+        Directory.CreateDirectory(UpdateDirectory);
+        try
+        {
+            if (File.Exists(UpdateZipPath)) File.Delete(UpdateZipPath);
+        }
+        catch (Exception e)
+        {
+            Debug.LogWarning("[Update] 清理旧安装包失败: " + e.Message);
+        }
+
+        using (var dl = UnityWebRequest.Get(updateDownloadUrl))
+        {
+            dl.timeout = 600;
+            dl.downloadHandler = new DownloadHandlerFile(UpdateZipPath);
+            var op = dl.SendWebRequest();
+            while (!op.isDone)
+            {
+                if (updateStatusText != null)
+                    updateStatusText.text = "正在下载 " +
+                        (dl.downloadedBytes / 1048576f).ToString("0.0") + " MB";
+                yield return null;
+            }
+
+            if (dl.result != UnityWebRequest.Result.Success || !IsDownloadedZipValid())
+            {
+                string err = dl.result == UnityWebRequest.Result.Success
+                    ? "安装包校验失败" : dl.error;
+                Debug.LogWarning("[Update] 下载失败: " + err);
+                if (updateStatusText != null) updateStatusText.text = "下载失败：" + err + "（可点上方按钮重试）";
+                if (updateNowButton != null) updateNowButton.interactable = true;
+                updateDownloading = false;
+                yield break;
+            }
+        }
+
+        PlayerPrefs.SetString(UpdateTagKey, updateRemoteVersion);
+        PlayerPrefs.Save();
+        if (updateStatusText != null) updateStatusText.text = "下载完成，正在重启并应用更新…";
+        yield return new WaitForSecondsRealtime(0.6f);
+        ApplyUpdateAndRestart();
+    }
+
+    /// <summary>
+    /// 启动时的兜底检查：登录后如果服务端没有推版本（或没连上游戏服），
+    /// 再从 GitHub 最新 Release 兜一层，避免服务端漏推就完全收不到更新。
+    /// 服务端已经推了有效版本号时直接跳过。
     /// </summary>
     private IEnumerator CheckUpdateRoutine()
     {
+        // 先等登录：正常流程是服务端在登录成功时推 213，比这里更及时
+        float waited = 0f;
+        while (!loggedIn && waited < 20f)
+        {
+            waited += Time.unscaledDeltaTime;
+            yield return null;
+        }
+        if (gotServerVersion) yield break;
+
         string local = NormalizeVersion(ClientVersion);
         if (string.IsNullOrEmpty(local)) yield break;
 
@@ -1229,6 +1494,21 @@ public class GameClient : MonoBehaviour
                 lastPongTime = Time.realtimeSinceStartup;
                 OnPong?.Invoke();
                 break;
+            case Cmd.S2C_FISH_CAST_RESP:
+                OnFishCastResp(body);
+                break;
+            case Cmd.S2C_FISH_RESULT:
+                OnFishResult(body);
+                break;
+            case Cmd.S2C_BAG_DATA:
+                OnBagData(body);
+                break;
+            case Cmd.S2C_FISH_SELL_RESP:
+                OnFishSellResp(body);
+                break;
+            case Cmd.S2C_VERSION_INFO:
+                OnVersionInfo(body);
+                break;
         }
     }
 
@@ -1270,7 +1550,14 @@ public class GameClient : MonoBehaviour
             idleFrameTimer = 0f;
             SetWindowMode(true, false);
             OnEnterPetMode?.Invoke();
+            // 登录后拉一次背包与金币，钓鱼界面/图鉴打开时直接有数据
+            ResetFishingState();
+            Send(Cmd.C2S_BAG_QUERY);
+            // 主动问一次版本：服务器登录时也会推，这里防丢包
+            Send(Cmd.C2S_VERSION_QUERY);
             Append("[系统] 登录成功: " + name + "（双击桌宠打开聊天）");
+            if (System.Environment.GetEnvironmentVariable("LLGAME_AUTOTEST") == "1")
+                Invoke("DebugOpenBestiary", 4f);
         }
         else
         {
@@ -1286,10 +1573,12 @@ public class GameClient : MonoBehaviour
         ClosePetMenu();
         CloseSettingsPanel();
         CloseAboutPanel();
+        // 图鉴/背包比聊天窗口大：不收起来窗口会按面板尺寸撑开，聊天条被塞进大窗里错位
+        HideBestiaryPanel();
+        HideBackpackPanel();
         // 打开聊天即视为已读：清掉未读计数，右上角感叹号随之收起
         SetUnreadCount(0);
         StopPetFeedback();
-        HidePetBubble(false);
         if (petPanel != null) petPanel.SetActive(true);
         if (chatPanel != null) chatPanel.SetActive(true);
         if (petPanel != null) SetWindowMode(false, true);
@@ -1350,15 +1639,21 @@ public class GameClient : MonoBehaviour
     private void HandleChatShortcuts()
     {
         if (!loggedIn) return;
+        // 更新窗是模态的：只有「立即更新」可用，ESC / 回车 / 点背景一律不响应
+        if (IsUpdatePanelOpen()) return;
 
-        // 菜单/设置面板开着时：ESC 或点面板外关闭；此时不响应回车打开聊天
+        // 菜单/设置/图鉴/背包开着时：ESC 或点面板外关闭；此时不响应回车打开聊天
         bool menuOn = petMenu != null && petMenu.activeSelf;
         bool settingsOn = settingsPanel != null && settingsPanel.activeSelf;
         bool aboutOn = aboutPanel != null && aboutPanel.activeSelf;
-        if (menuOn || settingsOn || aboutOn)
+        bool bestiaryOn = bestiaryPanel != null && bestiaryPanel.activeSelf;
+        bool backpackOn = backpackPanel != null && backpackPanel.activeSelf;
+        if (menuOn || settingsOn || aboutOn || bestiaryOn || backpackOn)
         {
-            GameObject overlay = settingsOn ? settingsPanel : (aboutOn ? aboutPanel : petMenu);
-            bool dialogOn = settingsOn || aboutOn;
+            GameObject overlay = settingsOn ? settingsPanel
+                : (aboutOn ? aboutPanel
+                : (bestiaryOn ? bestiaryPanel : (backpackOn ? backpackPanel : petMenu)));
+            bool dialogOn = settingsOn || aboutOn || bestiaryOn || backpackOn;
             bool outside = false;
             // 刚弹出的这一小段时间内不放行「点外面关闭」：菜单项是鼠标抬起时才回调的，
             // 这一下点击会被误判成“点在外面”，面板会瞬间被关掉。
@@ -1368,13 +1663,15 @@ public class GameClient : MonoBehaviour
             {
                 RectTransform overlayRt = overlay.GetComponent<RectTransform>();
                 outside = overlayRt != null && !RectTransformUtility.RectangleContainsScreenPoint(overlayRt, Input.mousePosition);
-                // 设置/关于是宠物头顶的正常窗口：只有点到宠物身上才收起，别被误点一下关掉
+                // 设置/关于/图鉴/背包是宠物头顶的正常窗口：只有点到宠物身上才收起，别被误点一下关掉
                 if (dialogOn) outside = outside && Input.mousePosition.y <= PetWindowHeight + 6f;
             }
             if (Input.GetKeyDown(KeyCode.Escape) || outside)
             {
                 if (settingsOn) CloseSettingsPanel();
                 else if (aboutOn) CloseAboutPanel();
+                else if (bestiaryOn) CloseBestiaryPanel();
+                else if (backpackOn) CloseBackpackPanel();
                 else ClosePetMenu();
             }
             return;
@@ -1413,37 +1710,91 @@ public class GameClient : MonoBehaviour
     // 桌宠是上一档 270×300 的一半。聊天是贴在宠物头顶的小条，不另开大窗口。
     const float PetWindowWidth = 135f;
     const float PetWindowHeight = 150f;
+    // 钓鱼不再放大窗口：帧图和 idle 一样是 316×316，宠物格尺寸保持不变，
+    // 否则一抛竿宠物会突然变大三倍。所有动作统一按 idle 的格子显示。
     const float ChatWindowWidth = 260f;
     const float ChatStripHeight = 190f;
-    const float BubbleWidth = 220f;
-    const float BubbleHeight = 78f;
     // 未读感叹号：贴在宠物右上角内侧，尺寸取窗口的 1/5 左右，够醒目又不挡脸
     const float UnreadBadgeSize = 26f;
     // 设置/关于这类「正常窗口」开在宠物头顶，尺寸固定，不跟着宠物小窗一起缩放
     const float PanelWindowWidth = 360f;
     const float PanelWindowHeight = 320f;
+    // 右键菜单：标题 + 钓鱼/鱼图鉴/鱼背包/设置/关于/退出 六项
+    const float PetMenuHeight = 336f;
 
     /// <summary>桌宠小窗，或在宠物头顶展开聊天条。编辑器里只改布局，不改系统窗口。</summary>
     private void SetWindowMode(bool petOnly, bool keepBottom)
     {
         LayoutPetChrome(petOnly);
-        LayoutBubble();
         bool settingsOn = settingsPanel != null && settingsPanel.activeSelf;
         bool aboutOn = aboutPanel != null && aboutPanel.activeSelf;
-        bool dialogOn = settingsOn || aboutOn;
+        bool bestiaryOn = bestiaryPanel != null && bestiaryPanel.activeSelf;
+        bool backpackOn = backpackPanel != null && backpackPanel.activeSelf;
+        bool updateOn = updatePanel != null && updatePanel.activeSelf;
+        bool dialogOn = settingsOn || aboutOn || bestiaryOn || backpackOn || updateOn;
+        bool chatOn = chatPanel != null && chatPanel.activeSelf;
         bool menuOn = (petMenu != null && petMenu.activeSelf) || dialogOn;
-        bool bubbleOn = petOnly && petBubble != null && petBubble.activeSelf;
+        float stage = StageSize;
 #if !UNITY_EDITOR && UNITY_STANDALONE_WIN
-        // 设置/关于用固定的正常窗口；菜单和聊天条借用宠物上方的窄条
-        bool roomForPanel = !petOnly || menuOn;
-        float width = dialogOn
-            ? PanelWindowWidth
-            : (roomForPanel ? ChatWindowWidth : (bubbleOn ? BubbleWidth : PetWindowWidth));
-        float height = dialogOn
-            ? PetWindowHeight + PanelWindowHeight
-            : (roomForPanel
-                ? PetWindowHeight + ChatStripHeight
-                : (bubbleOn ? PetWindowHeight + BubbleHeight : PetWindowHeight));
+        // 每个界面占「宠物头顶」那一条的高度各不一样：
+        // 设置/关于 320、图鉴/背包 560、右键菜单 336、聊天条 190。
+        float strip;
+        float width;
+        if (fishingActive)
+        {
+            // 钓鱼和 idle 共用同一个宠物格，不放大；浮层打开时按浮层本身撑开。
+            // 这里必须走 CurrentDialog*，不能一律用菜单尺寸：图鉴/背包是 480×560，
+            // 塞进 260 宽的窗口只会露出一条，看起来就像面板被放大又错位了。
+            if (dialogOn)
+            {
+                strip = CurrentDialogStripHeight();
+                width = CurrentDialogWidth();
+            }
+            else if (chatOn)
+            {
+                // 钓鱼中双击宠物：聊天条要照常展开，否则 260×190 的聊天 UI
+                // 被塞进 135×150 的宠物小窗，整块界面就挤炸了。
+                strip = ChatStripHeight;
+                width = ChatWindowWidth;
+            }
+            else if (menuOn)
+            {
+                strip = PetMenuHeight;
+                width = ChatWindowWidth;
+            }
+            else
+            {
+                strip = 0f;
+                width = PetWindowWidth;
+            }
+        }
+        else if (dialogOn)
+        {
+            strip = CurrentDialogStripHeight();
+            width = CurrentDialogWidth();
+        }
+        else if (chatOn)
+        {
+            strip = ChatStripHeight;
+            width = ChatWindowWidth;
+        }
+        else if (menuOn)
+        {
+            strip = PetMenuHeight;
+            width = ChatWindowWidth;
+        }
+        else if (!petOnly)
+        {
+            strip = ChatStripHeight;
+            width = ChatWindowWidth;
+        }
+        else
+        {
+            strip = 0f;
+            width = PetWindowWidth;
+        }
+
+        float height = stage + strip;
         if (canvasScaler != null)
             canvasScaler.referenceResolution = new Vector2(width, height);
         TransparentWindow tw = FindObjectOfType<TransparentWindow>();
@@ -1453,6 +1804,29 @@ public class GameClient : MonoBehaviour
             tw.Resize(Mathf.RoundToInt(width), Mathf.RoundToInt(height), keepBottom);
         }
 #endif
+    }
+
+    /// <summary>宠物区域高度：钓鱼和 idle 一样，不再放大。</summary>
+    private float StageSize
+    {
+        get { return PetWindowHeight; }
+    }
+
+    /// <summary>当前打开的面板需要多高的一条（不含宠物本身）。</summary>
+    private float CurrentDialogStripHeight()
+    {
+        if (updatePanel != null && updatePanel.activeSelf) return UpdatePanelHeight;
+        if (bestiaryPanel != null && bestiaryPanel.activeSelf) return BestiaryPanelHeight;
+        if (backpackPanel != null && backpackPanel.activeSelf) return BackpackPanelHeight;
+        return PanelWindowHeight;   // 设置 / 关于
+    }
+
+    private float CurrentDialogWidth()
+    {
+        if (updatePanel != null && updatePanel.activeSelf) return UpdatePanelWidth;
+        if (bestiaryPanel != null && bestiaryPanel.activeSelf) return BestiaryPanelWidth;
+        if (backpackPanel != null && backpackPanel.activeSelf) return BackpackPanelWidth;
+        return PanelWindowWidth;    // 设置 / 关于
     }
 
     /// <summary>宠物钉在窗口底部；聊天条占宠物上方的区域。</summary>
@@ -1480,7 +1854,7 @@ public class GameClient : MonoBehaviour
         chatRt.anchorMin = Vector2.zero;
         chatRt.anchorMax = Vector2.one;
         chatRt.pivot = new Vector2(0.5f, 0.5f);
-        chatRt.offsetMin = new Vector2(0f, PetWindowHeight);
+        chatRt.offsetMin = new Vector2(0f, StageSize);
         chatRt.offsetMax = Vector2.zero;
 
         Image chatBg = chatPanel.GetComponent<Image>();
@@ -1638,7 +2012,7 @@ public class GameClient : MonoBehaviour
         }
 
         // 本机有按键时切到打字循环，停手一小会儿后回到待机
-        if (petPanel != null && petPanel.activeSelf && petImage != null)
+        if (petPanel != null && petPanel.activeSelf && petImage != null && !fishingActive)
         {
             int keys = KeyboardTypingWatch.ConsumeKeyDowns();
             if (keys > 0 && typingFrames != null && typingFrames.Length > 0)
@@ -1700,9 +2074,6 @@ public class GameClient : MonoBehaviour
         }
 
         HandleChatShortcuts();
-
-        if (petBubble != null && petBubble.activeSelf && Time.unscaledTime >= petBubbleHideAt)
-            HidePetBubble(true);
 
         if (statusText != null)
             statusText.text = "状态: " + status + "  v" + DisplayVersion;
@@ -1799,8 +2170,9 @@ public class GameClient : MonoBehaviour
     }
 
     /// <summary>
-    /// 桌宠态收到新消息：头顶弹气泡，右上角亮起未读感叹号。聊天条已打开时消息直接进列表。
-    /// countUnread 为 false 时只弹气泡不留未读——「XX 上线 / 离开」这类系统公告
+    /// 桌宠态收到新消息：宠物轻抖一下，右上角亮起未读感叹号。聊天条已打开时消息直接进列表。
+    /// 不再弹头顶文字气泡（玩家嫌挡脸），未读感叹号已经够用。
+    /// countUnread 为 false 时不留未读——「XX 上线 / 离开」这类系统公告
     /// 不计入未读，否则玩家进出频道就会把感叹号一直点亮。
     /// </summary>
     private void NotifyPetNewMessage(string who, string text, bool countUnread = true)
@@ -1808,18 +2180,15 @@ public class GameClient : MonoBehaviour
         if (petPanel == null || !petPanel.activeSelf) return;
         if (chatPanel != null && chatPanel.activeSelf) return;
 
-        // 未读计数与气泡是两个独立开关：关掉气泡也照样留未读标记
         if (countUnread) SetUnreadCount(unreadChatCount + 1);
+        if (!bounceOnMessage) return;
 
-        // 连发消息只弹一次，间隔由 messageBounceInterval 控制，避免宠物一直在抖
+        // 连发消息只抖一次，间隔由 messageBounceInterval 控制，避免宠物一直在抖
         if (Time.unscaledTime - lastMessageBounceAt >= Mathf.Max(0.05f, messageBounceInterval))
         {
             lastMessageBounceAt = Time.unscaledTime;
             PlayPetBounce();
         }
-
-        if (!bounceOnMessage) return;
-        ShowPetBubble(who, text);
     }
 
     /// <summary>更新未读数并刷新感叹号；0 表示已读，隐藏标记。</summary>
@@ -1951,78 +2320,6 @@ public class GameClient : MonoBehaviour
     {
         // 点感叹号 = 打开聊天；未读会在 OpenChat 里清零，标记随之消失
         OpenChat();
-    }
-
-    private void EnsurePetBubble()
-    {
-        if (petBubble != null || safeRoot == null) return;
-
-        petBubble = new GameObject("PetBubble", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(Button));
-        petBubble.transform.SetParent(safeRoot, false);
-
-        Image bg = petBubble.GetComponent<Image>();
-        Image source = chatPanel != null ? chatPanel.GetComponent<Image>() : null;
-        if (source != null) bg.sprite = source.sprite;
-        bg.type = Image.Type.Sliced;
-        bg.color = new Color(1f, 1f, 1f, 0.96f);
-        bg.raycastTarget = true;
-
-        Button button = petBubble.GetComponent<Button>();
-        button.transition = Selectable.Transition.None;
-        button.targetGraphic = bg;
-        button.onClick.AddListener(OpenChat);
-
-        var textGo = new GameObject("Text", typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
-        textGo.transform.SetParent(petBubble.transform, false);
-        petBubbleText = textGo.GetComponent<Text>();
-        petBubbleText.font = chatText != null && chatText.font != null
-            ? chatText.font
-            : (loginStatusText != null ? loginStatusText.font : null);
-        petBubbleText.fontSize = 14;
-        petBubbleText.color = new Color(0.12f, 0.12f, 0.14f, 1f);
-        petBubbleText.alignment = TextAnchor.MiddleCenter;
-        petBubbleText.horizontalOverflow = HorizontalWrapMode.Wrap;
-        petBubbleText.verticalOverflow = VerticalWrapMode.Truncate;
-        petBubbleText.raycastTarget = false;
-
-        RectTransform textRt = textGo.GetComponent<RectTransform>();
-        textRt.anchorMin = Vector2.zero;
-        textRt.anchorMax = Vector2.one;
-        textRt.offsetMin = new Vector2(8f, 6f);
-        textRt.offsetMax = new Vector2(-8f, -6f);
-
-        petBubble.SetActive(false);
-    }
-
-    private void LayoutBubble()
-    {
-        if (petBubble == null) return;
-        RectTransform rt = petBubble.GetComponent<RectTransform>();
-        rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0f);
-        rt.pivot = new Vector2(0.5f, 0f);
-        rt.anchoredPosition = new Vector2(0f, PetWindowHeight + 4f);
-        rt.sizeDelta = new Vector2(BubbleWidth - 12f, BubbleHeight - 10f);
-        rt.SetAsLastSibling();
-    }
-
-    private void ShowPetBubble(string who, string text)
-    {
-        EnsurePetBubble();
-        if (petBubbleText == null) return;
-        string line = string.IsNullOrEmpty(who) ? (text ?? "") : who + ": " + text;
-        if (line.Length > 48) line = line.Substring(0, 48) + "…";
-        petBubbleText.text = line;
-        petBubble.SetActive(true);
-        petBubbleHideAt = Time.unscaledTime + 6f;
-        SetWindowMode(true, true);
-    }
-
-    private void HidePetBubble(bool resize)
-    {
-        if (petBubble != null) petBubble.SetActive(false);
-        if (!resize || !loggedIn) return;
-        if (chatPanel != null && chatPanel.activeSelf) return;
-        SetWindowMode(true, true);
     }
 
     /// <summary>停止当前弹跳协程并把宠物缩放回初始大小。</summary>
