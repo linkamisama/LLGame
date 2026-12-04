@@ -1,0 +1,6 @@
+# 客户端版本登记文件（复制成 update.txt 放在服务进程工作目录，改完即生效，不用重启）
+# 格式：version|downloadUrl|notes|forced
+#   notes  换行写字面量 \n，客户端会还原
+#   forced 1=强制更新（客户端只有「立即更新」）
+# 没有这个文件 / 文件为空 = 不推送任何版本
+1.2.5|https://github.com/linkamisama/LLGame/releases/download/v1.2.5/LLClient_v1.2.5_win64.zip|修复图鉴被详情条遮挡|0

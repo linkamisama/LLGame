@@ -186,9 +186,10 @@ void TcpServer::reject(socket_t fd, const std::string& reason) {
 }
 
 bool TcpServer::allowed_before_login(std::uint16_t cmd) const {
-    // 未登录只放行认证相关命令与心跳，其他命令一律不许发。
+    // 未登录只放行认证相关命令、心跳和版本查询，其他命令一律不许发。
     return cmd == C2S_LOGIN || cmd == C2S_REGISTER ||
-           cmd == C2S_ACCOUNT_LOGIN || cmd == C2S_PING;
+           cmd == C2S_ACCOUNT_LOGIN || cmd == C2S_PING ||
+           cmd == C2S_VERSION_QUERY;
 }
 
 void TcpServer::check_timeouts(std::chrono::steady_clock::time_point now) {

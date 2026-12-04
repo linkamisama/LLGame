@@ -1,9 +1,11 @@
 #pragma once
 
 #include <cstdint>
+#include <ctime>
 #include <random>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "account_store.h"
 #include "dispatcher.h"
@@ -34,6 +36,7 @@ private:
     void handle_fish_settle(Session& session, const std::string& body);
     void handle_bag_query(Session& session, const std::string& body);
     void handle_fish_sell(Session& session, const std::string& body);
+    void handle_version_query(Session& session, const std::string& body);
 
     // 解析 "用户名|密码"，分隔符前为用户名，其后全部为密码（密码禁含 |）
     static bool split_credentials(const std::string& body, std::string& user,
@@ -67,6 +70,25 @@ private:
     // 可用环境变量 LLGAME_FISH_WAIT_MIN / MAX 覆盖（联调与调数值用）。
     int wait_min_ = 60;
     int wait_max_ = 300;
+
+    // ---- 客户端版本推送 ----
+    // 发版时只改 update.txt（默认 server 工作目录下），服务端按 mtime 热加载，
+    // 不用重启进程。登录成功和心跳各推一次，在线玩家一分钟内就能收到。
+    struct UpdateInfo {
+        std::string version;   // 最新版本号，空 = 没登记
+        std::string url;       // win64 zip 直链
+        std::string notes;     // 更新说明（已把换行转义成 \n）
+        bool forced = false;   // 强制更新
+    };
+
+    void reload_update_info();
+    void push_version_info(Session& session);
+
+    UpdateInfo update_;
+    std::string update_file_;
+    std::time_t update_file_mtime_ = 0;
+    std::int64_t last_push_at_ = 0;                       // 上次广播版本的时间
+    std::unordered_set<std::uint32_t> pushed_uids_;       // 已经推过的 uid
 };
 
 }  // namespace net

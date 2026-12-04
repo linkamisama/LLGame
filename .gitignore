@@ -12,3 +12,6 @@ client/LLClient/MemoryCaptures/
 client/LLClient/*.csproj
 client/LLClient/*.sln
 client/LLClient/.vs/
+
+# 运行时版本登记文件（发版时写到服务器，不入库）
+server/update.txt

@@ -55,6 +55,13 @@ enum Cmd : std::uint16_t {
     //   回 "OK|gainedCoins|coins|soldCount"
     C2S_FISH_SELL = 112,
     S2C_FISH_SELL_RESP = 212,
+    // 113 -> 213: 版本查询 / 服务器主动推送。body:
+    //   "OK|latest|downloadUrl|notes|forced"
+    //   latest  最新版本号（"1.2.5"），空表示没有登记新版本
+    //   notes   更新说明，体内换行统一转义成字面量 \n
+    //   forced  "1" 表示强制更新（客户端不给「稍后」）
+    C2S_VERSION_QUERY = 113,
+    S2C_VERSION_INFO = 213,
 };
 
 inline std::uint32_t read_u32_le(const char* p) {

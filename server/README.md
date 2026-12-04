@@ -61,8 +61,43 @@ server/                     # 服务端代码
 | 112 | C2S_FISH_SELL | 客户端→服务端 | `inst\|<实例号>` / `all` / `<fishId>\|<count>`（旧格式） |
 | 211 | S2C_BAG_DATA | 服务端→客户端 | `OK\|coins\|dex\|bag`，或 `ERR\|原因` |
 | 212 | S2C_FISH_SELL_RESP | 服务端→客户端 | `OK\|gained\|coins\|soldCount` 或 `ERR\|原因` |
+| 113 | C2S_VERSION_QUERY | 客户端→服务端 | 空 body，登录后主动查一次版本（防丢包） |
+| 213 | S2C_VERSION_INFO | 服务端→客户端 | `OK\|latest\|url\|notes\|forced`，登录成功与检测到发新版时**主动推送** |
 
 > 字符串 body 只为演示清晰。**生产环境请换成 protobuf / FlatBuffers**，并按实际压测调整下面的限流参数。
+
+## 客户端版本推送（发新版流程）
+
+服务端不硬编码版本号，读工作目录下的 `update.txt`（可用环境变量
+`LLGAME_UPDATE_FILE` 指到别处）。文件改动按 mtime 热加载，**改文件即生效，不用重启进程**。
+
+文件格式（一行，竖线分隔，`#` 开头为注释）：
+
+```
+1.2.5|https://github.com/linkamisama/LLGame/releases/download/v1.2.5/LLClient_v1.2.5_win64.zip|修复图鉴遮挡\n新增版本推送|0
+```
+
+| 字段 | 说明 |
+| --- | --- |
+| version | 最新版本号，空文件 = 不推送 |
+| url | win64 zip 直链，客户端点了才开始下 |
+| notes | 更新说明，换行写字面量 `\n`，客户端会还原成换行 |
+| forced | `1` = 强制更新（客户端不给「稍后」），`0` = 可选 |
+
+推送时机：
+1. 账号/游客登录成功 → 点对点推一次；
+2. 客户端每 60 秒心跳 → 服务端顺带 stat 一次文件，版本或 forced 变了就 `broadcast` 给所有在线玩家，**在线玩家一分钟内就能收到**。
+
+发版操作（服务器上）：
+
+```bash
+# 1. 先把 zip 传到 GitHub Release，拿到直链
+# 2. 覆盖 update.txt 即可，无需重启
+echo '1.2.5|https://.../LLClient_v1.2.5_win64.zip|修复图鉴显示|0' | sudo tee /opt/LLGame/update.txt
+```
+
+客户端收到 213 后自己比版本号（`ClientVersion`），更高才弹更新窗；同版本静默忽略。
+客户端启动时还会兜底查一次 GitHub Release，服务端已推过有效版本号就跳过。
 
 ## 账号系统（本地存盘，不入库）
 
