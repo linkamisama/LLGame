@@ -325,6 +325,23 @@ MonoBehaviour:
   port: 9000
   uiPrefab: {fileID: 100001, guid: 8b1e4d6a9c2f4e7b0d5a3c8e6f1b2d40, type: 3}
   heartbeatIntervalSeconds: 15
+  idleFrames:
+  - {fileID: 21300000, guid: 2616d7cc908458148a24e8fd28fdc21d, type: 3}
+  - {fileID: 21300000, guid: 28e0f01344e67954db9c07772894dc4a, type: 3}
+  - {fileID: 21300000, guid: 44ef133347dc0a64d9d451957e79918b, type: 3}
+  - {fileID: 21300000, guid: 70bb6a20f2bf11444ac94046f9be6a9f, type: 3}
+  - {fileID: 21300000, guid: 579bc150769a8af44b029b8cfd9b6047, type: 3}
+  - {fileID: 21300000, guid: b91a96633b8ba2244b3dc91689197392, type: 3}
+  - {fileID: 21300000, guid: 812fe7f809ab5e746ad14412b4cd204c, type: 3}
+  - {fileID: 21300000, guid: 0bb3f549321123e42805fa6ffd8920e8, type: 3}
+  idleFps: 8
+  doubleClickOpensChat: 1
+  reactOnClick: 1
+  doubleClickThreshold: 0.35
+  bounceOnMessage: 1
+  messageBounceInterval: 0.7
+  chatOpacity: 0.82
+  resetChatOpacityOnStart: 0
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0

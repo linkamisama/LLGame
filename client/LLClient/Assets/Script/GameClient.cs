@@ -62,7 +62,7 @@ public partial class GameClient : MonoBehaviour
 
     [Header("自动更新")]
     // 版本号用常量而非序列化字段：场景里残留的旧值会让客户端一直误判为旧版本
-    private const string ClientVersion = "1.2.7";
+    private const string ClientVersion = "1.2.9";
     private const string InternalFlagFileName = "internal.txt";
     /// <summary>内网包目录里带 internal.txt，构建脚本生成；外网包没有，才检查更新。</summary>
     private static bool IsInternalBuild
@@ -107,6 +107,18 @@ public partial class GameClient : MonoBehaviour
         // 版本推送：登录成功时服务器主动下发，检测到发新版时再推一次
         public const ushort C2S_VERSION_QUERY = 113;
         public const ushort S2C_VERSION_INFO = 213;
+
+        // 排行榜：body 发 "coins" / "dex"，回 "OK|type|myRank|myValue|total|name:value;..."
+        public const ushort C2S_RANK_QUERY = 114;
+        public const ushort S2C_RANK_DATA = 214;
+
+        // 改名：body 发新名字，回 "OK|新名字" 或 "ERR|原因"
+        public const ushort C2S_RENAME = 115;
+        public const ushort S2C_RENAME_RESP = 215;
+
+        // GM 频道：只有白名单账号（服务端按账号名判定）能发能收
+        public const ushort C2S_GM_CHAT = 116;
+        public const ushort S2C_GM_CHAT = 216;
     }
 
     private TcpClient tcp;
@@ -296,13 +308,9 @@ public partial class GameClient : MonoBehaviour
         if (IsUpdatePanelOpen()) return;                 // 更新窗期间不给开菜单
         if (petMenu != null && petMenu.activeSelf) return;
 
-        // 聊天、钓鱼、图鉴开着时也允许弹菜单：先把它们收回桌宠态再弹。
-        // 这几个界面都比菜单高，直接叠加会把菜单压在下面或撑错窗口尺寸。
-        if (chatPanel != null && chatPanel.activeSelf) ShowPetAgain();
-        HideBestiaryPanel();
-        HideBackpackPanel();
-        HideSettingsPanel();
-        HideAboutPanel();
+        // 这一下先什么都不要动，等过了双击判定窗口、确定真要弹菜单了再收界面。
+        // 原来在这里就先 ShowPetAgain() 收聊天，窗口会先缩回 135×150 的宠物小窗，
+        // 0.45 秒后菜单再弹出来，看起来就像宠物「切到 idle 又切回来」闪了一下。
         if (menuOpenCoroutine != null) StopCoroutine(menuOpenCoroutine);
         menuOpenCoroutine = StartCoroutine(OpenPetMenuAfterDelay());
     }
@@ -325,6 +333,17 @@ public partial class GameClient : MonoBehaviour
         if (aboutPanel != null && aboutPanel.activeSelf) yield break;
         if (petMenu == null) BuildPetMenu();
         if (petMenu == null) yield break;
+
+        // 真要弹菜单了才收界面：聊天条/图鉴/背包/设置都比菜单大，叠加会把菜单压住
+        // 或把窗口撑成错的尺寸。放在这里收，整个右键过程只 resize 一次窗口，不会闪。
+        CollapseChatPanel();
+        HideBestiaryPanel();
+        HideBackpackPanel();
+        HideRankPanel();
+        HideRenamePanel();
+        HideSettingsPanel();
+        HideAboutPanel();
+
         petMenu.SetActive(true);
         SetWindowMode(true, true);
     }
@@ -347,6 +366,8 @@ public partial class GameClient : MonoBehaviour
     {
         HidePetMenu();     // 只藏菜单，不立刻缩窗，避免设置面板先被压进宠物小窗再弹出来
         HideAboutPanel();
+        HideRankPanel();
+        HideRenamePanel();
         if (settingsPanel == null) BuildSettingsPanel();
         if (settingsPanel == null) return;
         if (settingsOpacitySlider != null) settingsOpacitySlider.SetValueWithoutNotify(chatOpacity);
@@ -374,6 +395,8 @@ public partial class GameClient : MonoBehaviour
     {
         HidePetMenu();
         HideSettingsPanel();
+        HideRankPanel();
+        HideRenamePanel();
         if (aboutPanel == null) BuildAboutPanel();
         if (aboutPanel == null) return;
         if (aboutText != null)
@@ -530,9 +553,11 @@ public partial class GameClient : MonoBehaviour
         fishingMenuLabel = fishItem.GetComponentInChildren<Text>();
         CreateMenuItem(petMenu.transform, "BestiaryItem", "鱼图鉴…", 86f, 46f, OpenBestiaryPanel);
         CreateMenuItem(petMenu.transform, "BackpackItem", "鱼背包…", 136f, 46f, OpenBackpackPanel);
-        CreateMenuItem(petMenu.transform, "SettingsItem", "设置…", 186f, 46f, OpenSettingsPanel);
-        CreateMenuItem(petMenu.transform, "AboutItem", "关于…", 236f, 46f, OpenAboutPanel);
-        CreateMenuItem(petMenu.transform, "QuitItem", "退出", 286f, 36f, Application.Quit);
+        CreateMenuItem(petMenu.transform, "RankItem", "排行榜…", 186f, 46f, OpenRankPanel);
+        CreateMenuItem(petMenu.transform, "RenameItem", "改名…", 236f, 46f, OpenRenamePanel);
+        CreateMenuItem(petMenu.transform, "SettingsItem", "设置…", 286f, 46f, OpenSettingsPanel);
+        CreateMenuItem(petMenu.transform, "AboutItem", "关于…", 336f, 46f, OpenAboutPanel);
+        CreateMenuItem(petMenu.transform, "QuitItem", "退出", 386f, 36f, Application.Quit);
         AssignMenuFont(petMenu);
         petMenu.SetActive(false);
 
@@ -759,6 +784,8 @@ public partial class GameClient : MonoBehaviour
         StopFishing("强制更新弹窗");
         HideBestiaryPanel();
         HideBackpackPanel();
+        HideRankPanel();
+        HideRenamePanel();
         CloseSettingsPanel();
         CloseAboutPanel();
         ClosePetMenu();
@@ -1180,6 +1207,16 @@ public partial class GameClient : MonoBehaviour
         if (!petOk)
             Debug.LogWarning("[GameClient] 桌宠节点不完整，将退回旧行为：登录后直接打开聊天页。");
 
+        bool charOk = true;
+        BindCharCreateUI(ref charOk);
+        if (!charOk)
+        {
+            Debug.LogWarning("[GameClient] 创角面板节点不完整，将跳过创角流程。");
+            charCreatePanel = null;
+        }
+        else if (charCreatePanel != null)
+            charCreatePanel.SetActive(false);
+
         LoadIdleFrames();
         LoadTypingFrames();
         LoadRememberedAccount();
@@ -1436,13 +1473,13 @@ public partial class GameClient : MonoBehaviour
         {
             case Cmd.S2C_REGISTER_RESP:
                 Append("[注册] " + body);
-                if (IsOk(body)) ShowPet(body);
+                if (IsOk(body)) RouteAfterAccountAuth(body);
                 else if (loginErrorText != null) loginErrorText.text = "注册失败: " + body;
                 OnRegisterResult?.Invoke(body);
                 break;
             case Cmd.S2C_ACCOUNT_LOGIN_RESP:
                 Append("[账号登录] " + body);
-                if (IsOk(body)) ShowPet(body);
+                if (IsOk(body)) RouteAfterAccountAuth(body);
                 else if (loginErrorText != null) loginErrorText.text = "登录失败: " + body;
                 OnAccountLoginResult?.Invoke(body);
                 break;
@@ -1457,7 +1494,7 @@ public partial class GameClient : MonoBehaviour
                 {
                     string who = body.Substring(0, sep);
                     string text = body.Substring(sep + 1);
-                    Append(who + ": " + text);
+                    AppendToChannel(ChatChannelWorld, who + ": " + text);
                     NotifyPetNewMessage(who, text);
                     OnChat?.Invoke(who, text);
                 }
@@ -1509,6 +1546,15 @@ public partial class GameClient : MonoBehaviour
             case Cmd.S2C_VERSION_INFO:
                 OnVersionInfo(body);
                 break;
+            case Cmd.S2C_RANK_DATA:
+                OnRankData(body);
+                break;
+            case Cmd.S2C_RENAME_RESP:
+                OnRenameResponse(body);
+                break;
+            case Cmd.S2C_GM_CHAT:
+                OnGmChat(body);
+                break;
         }
     }
 
@@ -1530,8 +1576,11 @@ public partial class GameClient : MonoBehaviour
         string name = parts.Length > 2
             ? parts[2]
             : (userInput != null ? userInput.text : "玩家");
-        if (chatUserText != null)
-            chatUserText.text = "玩家: " + name + "   uid=" + uid;
+        playerUid = uid;
+        playerName = name;
+        // 登录回包第 4 段是 GM 标记：只有服务端认的白名单账号才有 "1"
+        SetGmAccount(parts.Length > 3 && parts[3] == "1");
+        UpdateChatUserLabel();
         if (loginErrorText != null) loginErrorText.text = "";
         if (userInput != null)
             RememberAccount(userInput.text, passInput != null ? passInput.text : "");
@@ -1573,11 +1622,14 @@ public partial class GameClient : MonoBehaviour
         ClosePetMenu();
         CloseSettingsPanel();
         CloseAboutPanel();
-        // 图鉴/背包比聊天窗口大：不收起来窗口会按面板尺寸撑开，聊天条被塞进大窗里错位
+        // 图鉴/背包/排行榜比聊天窗口大：不收起来窗口会按面板尺寸撑开，聊天条被塞进大窗里错位
         HideBestiaryPanel();
         HideBackpackPanel();
+        HideRankPanel();
+        HideRenamePanel();
         // 打开聊天即视为已读：清掉未读计数，右上角感叹号随之收起
         SetUnreadCount(0);
+        ClearChannelFlag(chatChannel);   // 当前频道的新消息标记也一起清
         StopPetFeedback();
         if (petPanel != null) petPanel.SetActive(true);
         if (chatPanel != null) chatPanel.SetActive(true);
@@ -1592,7 +1644,22 @@ public partial class GameClient : MonoBehaviour
     public void ShowPetAgain()
     {
         if (!loggedIn) return;
-        if (chatPanel == null || !chatPanel.activeSelf) return;
+        if (!CollapseChatPanel()) return;
+        if (petPanel != null)
+        {
+            petPanel.SetActive(true);
+            SetWindowMode(true, true);
+            OnEnterPetMode?.Invoke();
+        }
+    }
+
+    /// <summary>
+    /// 只把聊天条收掉，不动窗口尺寸；返回是否真的收过。
+    /// 右键弹菜单要的是「先收界面再一次性 resize」，所以拆出来单独用。
+    /// </summary>
+    private bool CollapseChatPanel()
+    {
+        if (chatPanel == null || !chatPanel.activeSelf) return false;
         if (focusInputCoroutine != null)
         {
             StopCoroutine(focusInputCoroutine);
@@ -1601,12 +1668,7 @@ public partial class GameClient : MonoBehaviour
         if (chatInput != null) chatInput.DeactivateInputField();
         if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(null);
         chatPanel.SetActive(false);
-        if (petPanel != null)
-        {
-            petPanel.SetActive(true);
-            SetWindowMode(true, true);
-            OnEnterPetMode?.Invoke();
-        }
+        return true;
     }
 
     /// <summary>打开聊天后延迟一帧聚焦输入框：SetActive 当帧 InputField 还收不到键盘。</summary>
@@ -1648,12 +1710,16 @@ public partial class GameClient : MonoBehaviour
         bool aboutOn = aboutPanel != null && aboutPanel.activeSelf;
         bool bestiaryOn = bestiaryPanel != null && bestiaryPanel.activeSelf;
         bool backpackOn = backpackPanel != null && backpackPanel.activeSelf;
-        if (menuOn || settingsOn || aboutOn || bestiaryOn || backpackOn)
+        bool rankOn = rankPanel != null && rankPanel.activeSelf;
+        bool renameOn = renamePanel != null && renamePanel.activeSelf;
+        if (menuOn || settingsOn || aboutOn || bestiaryOn || backpackOn || rankOn || renameOn)
         {
             GameObject overlay = settingsOn ? settingsPanel
                 : (aboutOn ? aboutPanel
-                : (bestiaryOn ? bestiaryPanel : (backpackOn ? backpackPanel : petMenu)));
-            bool dialogOn = settingsOn || aboutOn || bestiaryOn || backpackOn;
+                : (bestiaryOn ? bestiaryPanel
+                : (backpackOn ? backpackPanel
+                : (rankOn ? rankPanel : (renameOn ? renamePanel : petMenu)))));
+            bool dialogOn = settingsOn || aboutOn || bestiaryOn || backpackOn || rankOn || renameOn;
             bool outside = false;
             // 刚弹出的这一小段时间内不放行「点外面关闭」：菜单项是鼠标抬起时才回调的，
             // 这一下点击会被误判成“点在外面”，面板会瞬间被关掉。
@@ -1672,6 +1738,8 @@ public partial class GameClient : MonoBehaviour
                 else if (aboutOn) CloseAboutPanel();
                 else if (bestiaryOn) CloseBestiaryPanel();
                 else if (backpackOn) CloseBackpackPanel();
+                else if (rankOn) CloseRankPanel();
+                else if (renameOn) CloseRenamePanel();
                 else ClosePetMenu();
             }
             return;
@@ -1719,8 +1787,8 @@ public partial class GameClient : MonoBehaviour
     // 设置/关于这类「正常窗口」开在宠物头顶，尺寸固定，不跟着宠物小窗一起缩放
     const float PanelWindowWidth = 360f;
     const float PanelWindowHeight = 320f;
-    // 右键菜单：标题 + 钓鱼/鱼图鉴/鱼背包/设置/关于/退出 六项
-    const float PetMenuHeight = 336f;
+    // 右键菜单：标题 + 钓鱼/鱼图鉴/鱼背包/排行榜/改名/设置/关于/退出 八项
+    const float PetMenuHeight = 436f;
 
     /// <summary>桌宠小窗，或在宠物头顶展开聊天条。编辑器里只改布局，不改系统窗口。</summary>
     private void SetWindowMode(bool petOnly, bool keepBottom)
@@ -1730,14 +1798,16 @@ public partial class GameClient : MonoBehaviour
         bool aboutOn = aboutPanel != null && aboutPanel.activeSelf;
         bool bestiaryOn = bestiaryPanel != null && bestiaryPanel.activeSelf;
         bool backpackOn = backpackPanel != null && backpackPanel.activeSelf;
+        bool rankOn = rankPanel != null && rankPanel.activeSelf;
+        bool renameOn = renamePanel != null && renamePanel.activeSelf;
         bool updateOn = updatePanel != null && updatePanel.activeSelf;
-        bool dialogOn = settingsOn || aboutOn || bestiaryOn || backpackOn || updateOn;
+        bool dialogOn = settingsOn || aboutOn || bestiaryOn || backpackOn || rankOn || renameOn || updateOn;
         bool chatOn = chatPanel != null && chatPanel.activeSelf;
         bool menuOn = (petMenu != null && petMenu.activeSelf) || dialogOn;
         float stage = StageSize;
 #if !UNITY_EDITOR && UNITY_STANDALONE_WIN
         // 每个界面占「宠物头顶」那一条的高度各不一样：
-        // 设置/关于 320、图鉴/背包 560、右键菜单 336、聊天条 190。
+        // 设置/关于 320、图鉴/背包 560、排行榜 500、改名 250、右键菜单 436、聊天条 190。
         float strip;
         float width;
         if (fishingActive)
@@ -1818,6 +1888,8 @@ public partial class GameClient : MonoBehaviour
         if (updatePanel != null && updatePanel.activeSelf) return UpdatePanelHeight;
         if (bestiaryPanel != null && bestiaryPanel.activeSelf) return BestiaryPanelHeight;
         if (backpackPanel != null && backpackPanel.activeSelf) return BackpackPanelHeight;
+        if (rankPanel != null && rankPanel.activeSelf) return RankPanelHeight;
+        if (renamePanel != null && renamePanel.activeSelf) return RenamePanelHeight;
         return PanelWindowHeight;   // 设置 / 关于
     }
 
@@ -1826,6 +1898,8 @@ public partial class GameClient : MonoBehaviour
         if (updatePanel != null && updatePanel.activeSelf) return UpdatePanelWidth;
         if (bestiaryPanel != null && bestiaryPanel.activeSelf) return BestiaryPanelWidth;
         if (backpackPanel != null && backpackPanel.activeSelf) return BackpackPanelWidth;
+        if (rankPanel != null && rankPanel.activeSelf) return RankPanelWidth;
+        if (renamePanel != null && renamePanel.activeSelf) return RenamePanelWidth;
         return PanelWindowWidth;    // 设置 / 关于
     }
 
@@ -2116,12 +2190,8 @@ public partial class GameClient : MonoBehaviour
 
     private void Append(string line)
     {
-        lines.Add(line);
-        while (lines.Count > MaxLines) lines.RemoveAt(0);
-        if (chatText == null) return;
-
-        chatText.text = string.Join("\n", lines.ToArray());
-        ScrollChatToBottom();
+        // 系统提示进当前频道；世界/频道消息由 AppendToChannel 指定目标
+        AppendToChannel(chatChannel, line);
     }
 
     /// <summary>滚到聊天最新一行。ContentSizeFitter 的高度下一帧才更新，必须延迟到帧末再滚。</summary>
@@ -2384,7 +2454,7 @@ public partial class GameClient : MonoBehaviour
         if (chatInput == null) return;
         string msg = chatInput.text;
         if (string.IsNullOrEmpty(msg)) return;
-        Send(Cmd.C2S_CHAT, msg);
+        SendChatByChannel(msg);
         chatInput.text = "";
         // 发送后保持输入框聚焦，方便连续回车发送
         chatInput.ActivateInputField();
@@ -2458,6 +2528,13 @@ public partial class GameClient : MonoBehaviour
         found.user = user;
         found.pass = pass ?? "";
         rememberedAccounts.lastUser = user;
+        SaveRememberedAccounts();
+    }
+
+    /// <summary>把记住的账号写回本地文件。记住账号 / 改名都走这里。</summary>
+    private void SaveRememberedAccounts()
+    {
+        if (rememberedAccounts == null) return;
         try
         {
             File.WriteAllText(AccountFilePath, JsonUtility.ToJson(rememberedAccounts));

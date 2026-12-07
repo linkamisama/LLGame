@@ -16,6 +16,9 @@ public static class LLGameUIBuilder
     private const string LoginPath = PrefabDir + "/LoginPanel.prefab";
     private const string ChatPath = PrefabDir + "/ChatPanel.prefab";
     private const string RootPath = PrefabDir + "/LLGameUI.prefab";
+    private const string CharCreatePath = PrefabDir + "/CharCreatePanel.prefab";
+    private const string CharCreateBgPath = "Assets/Resources/MSC/UI/CharCreateBg.png";
+    private const string NewCharUiDir = "Assets/Resources/MSC/UI/NewChar";
     private const string IdleFramesDir = "Assets/Arts/Kuromi/Sequences/Idle_8f";
 
     private static readonly Color Bg = new Color(0.07f, 0.08f, 0.11f, 1f);
@@ -38,11 +41,12 @@ public static class LLGameUIBuilder
 
         var login = BuildLogin(resources, font);
         var chat = BuildChat(resources, font);
-        var root = BuildRoot(login, chat);
+        var charCreate = BuildCharCreate(resources, font);
+        var root = BuildRoot(login, chat, charCreate);
 
         WireScene(root, idleFrames);
 
-        Debug.Log("[LLGameUIBuilder] 已生成 " + LoginPath + "、" + ChatPath + "、" + RootPath +
+        Debug.Log("[LLGameUIBuilder] 已生成 " + LoginPath + "、" + ChatPath + "、" + CharCreatePath + "、" + RootPath +
                   "，待机序列帧 " + idleFrames.Length + " 帧");
     }
 
@@ -63,6 +67,24 @@ public static class LLGameUIBuilder
     private static Sprite LoadSprite(string path)
     {
         return AssetDatabase.GetBuiltinExtraResource<Sprite>(path);
+    }
+
+    /// <summary>读取 LLGame 导出的创角 UI 贴图，必要时补上 Sprite 导入设置。</summary>
+    private static Sprite LoadUiSprite(string path)
+    {
+        var sprite = AssetDatabase.LoadAssetAtPath<Sprite>(path);
+        if (sprite != null) return sprite;
+        var importer = AssetImporter.GetAtPath(path) as TextureImporter;
+        if (importer == null) return null;
+        importer.textureType = TextureImporterType.Sprite;
+        importer.spriteImportMode = SpriteImportMode.Single;
+        importer.alphaIsTransparency = true;
+        importer.mipmapEnabled = false;
+        importer.textureCompression = TextureImporterCompression.Uncompressed;
+        importer.spritePivot = new Vector2(0.5f, 0.5f);
+        importer.filterMode = FilterMode.Bilinear;
+        importer.SaveAndReimport();
+        return AssetDatabase.LoadAssetAtPath<Sprite>(path);
     }
 
     private static Font LoadFont()
@@ -242,7 +264,141 @@ public static class LLGameUIBuilder
         return AssetDatabase.LoadAssetAtPath<GameObject>(ChatPath);
     }
 
-    private static GameObject BuildRoot(GameObject loginPrefab, GameObject chatPrefab)
+    private static GameObject BuildCharCreate(DefaultControls.Resources resources, Font font)
+    {
+        var panel = CreatePanel("CharCreatePanel", resources, Bg);
+
+        // 底图沿用登录地图，叠一层暗化；原版 UINewCharName 的两个框体作为主视觉。
+        var bgTex = AssetDatabase.LoadAssetAtPath<Texture2D>(CharCreateBgPath);
+        if (bgTex != null)
+        {
+            var bg = CreateImage("Background", panel.transform, null, Color.white);
+            Stretch(bg);
+            var bgImg = bg.GetComponent<Image>();
+            bgImg.sprite = Sprite.Create(bgTex, new Rect(0, 0, bgTex.width, bgTex.height), new Vector2(0.5f, 0.5f), 100f);
+            bgImg.preserveAspect = false;
+            bgImg.type = Image.Type.Simple;
+        }
+        var scrim = CreateImage("Scrim", panel.transform, resources.background, new Color(0f, 0f, 0f, 0.26f));
+        Stretch(scrim);
+        scrim.GetComponent<Image>().raycastTarget = false;
+
+        var setFrameSprite = LoadUiSprite(NewCharUiDir + "/CharSetFrame.png");
+        var nameFrameSprite = LoadUiSprite(NewCharUiDir + "/CharNameFrame.png");
+        var rowSprites = new Sprite[7];
+        for (int i = 0; i < rowSprites.Length; i++)
+            rowSprites[i] = LoadUiSprite(NewCharUiDir + "/AvatarSel" + i + ".png");
+
+        var setFrame = CreateImage("CharSetFrame", panel.transform, setFrameSprite ?? resources.background, Color.white);
+        SetBox(setFrame, 0.03f, 0.28f, 0.33f, 0.94f);
+        var setFrameImg = setFrame.GetComponent<Image>();
+        setFrameImg.type = Image.Type.Simple;
+        setFrameImg.raycastTarget = false;
+
+        var nameFrame = CreateImage("CharNameFrame", panel.transform, nameFrameSprite ?? resources.background, Color.white);
+        SetBox(nameFrame, 0.66f, 0.36f, 0.96f, 0.88f);
+        var nameFrameImg = nameFrame.GetComponent<Image>();
+        nameFrameImg.type = Image.Type.Simple;
+        nameFrameImg.raycastTarget = false;
+
+        // 角色预览窗：位于“角色设定”框的深色展示区内。
+        var stage = CreateImage("Stage", panel.transform, resources.background, new Color(1f, 1f, 1f, 0f));
+        SetBox(stage, 0.048f, 0.504f, 0.312f, 0.808f);
+        stage.GetComponent<Image>().raycastTarget = false;
+
+        var charRoot = new GameObject("CharacterRoot", typeof(RectTransform), typeof(MapleCharacterRenderer));
+        charRoot.transform.SetParent(stage, false);
+        var charRt = charRoot.GetComponent<RectTransform>();
+        charRt.anchorMin = charRt.anchorMax = new Vector2(0.5f, 0f);
+        charRt.pivot = new Vector2(0.5f, 0f);
+        charRt.anchoredPosition = new Vector2(0f, 6f);
+        charRt.sizeDelta = new Vector2(160f, 160f);
+        charRt.localScale = new Vector3(1.4f, 1.4f, 1f);
+
+        // 六个部位行复用原版 AvatarSel0..5（脸/发型/上衣/裤子/鞋子/武器）。
+        var customizer = new GameObject("Customizer", typeof(RectTransform));
+        customizer.transform.SetParent(panel.transform, false);
+        var custRt = customizer.GetComponent<RectTransform>();
+        SetBox(custRt, 0.051f, 0.313f, 0.309f, 0.498f);
+        var layout = customizer.AddComponent<VerticalLayoutGroup>();
+        layout.spacing = 2f;
+        layout.padding = new RectOffset(0, 0, 0, 0);
+        layout.childControlHeight = true;
+        layout.childControlWidth = true;
+        layout.childForceExpandHeight = true;
+        layout.childForceExpandWidth = true;
+        for (int i = 0; i < 6; i++)
+        {
+            var row = CreateImage("Row" + i, customizer.transform, rowSprites[i], Color.white);
+            var rowImg = row.GetComponent<Image>();
+            rowImg.type = Image.Type.Simple;
+            rowImg.raycastTarget = false;
+            var le = row.gameObject.AddComponent<LayoutElement>();
+            le.preferredHeight = 24f;
+            var prev = CreateButton("PrevButton", "<", row, Secondary, resources);
+            SetBox(prev.GetComponent<RectTransform>(), 0.02f, 0.08f, 0.14f, 0.92f);
+            var next = CreateButton("NextButton", ">", row, Secondary, resources);
+            SetBox(next.GetComponent<RectTransform>(), 0.86f, 0.08f, 0.98f, 0.92f);
+            var val = CreateLabel("ValueText", "", row, 15, new Color(0.34f, 0.16f, 0.06f, 1f), TextAnchor.MiddleRight, resources);
+            SetBox(val.rectTransform, 0.18f, 0.05f, 0.84f, 0.95f);
+        }
+
+        // 性别行复用原版 AvatarSel6。
+        var genderRt = CreateImage("GenderToggle", panel.transform, rowSprites[6] ?? resources.checkmark, Color.white);
+        SetBox(genderRt, 0.054f, 0.821f, 0.132f, 0.881f);
+        var genderImg = genderRt.GetComponent<Image>();
+        genderImg.type = Image.Type.Simple;
+        var gender = genderRt.gameObject.AddComponent<Toggle>();
+        gender.targetGraphic = genderImg;
+        var checkGo = new GameObject("Checkmark", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+        checkGo.transform.SetParent(genderRt, false);
+        var checkRt = checkGo.GetComponent<RectTransform>();
+        SetBox(checkRt, 0.78f, 0.10f, 0.96f, 0.90f);
+        var checkImg = checkGo.GetComponent<Image>();
+        checkImg.sprite = resources.checkmark;
+        checkImg.color = new Color(0.28f, 0.10f, 0.04f, 1f);
+        checkImg.raycastTarget = false;
+        gender.graphic = checkImg;
+
+        // 命名区、按钮直接挂在 panel 下，保持 GameClient 的绑定路径不变。
+        var nameCard = CreateImage("NameCard", panel.transform, resources.background, new Color(1f, 1f, 1f, 0f));
+        SetBox(nameCard, 0.684f, 0.568f, 0.936f, 0.714f);
+        nameCard.GetComponent<Image>().raycastTarget = false;
+        var nameInput = CreateInput("NameInput", "", nameCard, false, resources);
+        Stretch(nameInput.GetComponent<RectTransform>());
+        nameInput.GetComponent<Image>().color = new Color(1f, 1f, 1f, 0.02f);
+        nameInput.textComponent.color = new Color(0.28f, 0.12f, 0.05f, 1f);
+
+        var yesNormal = LoadUiSprite(NewCharUiDir + "/BtYes_Normal.png");
+        var yesHover = LoadUiSprite(NewCharUiDir + "/BtYes_Mouseover.png");
+        var yesPressed = LoadUiSprite(NewCharUiDir + "/BtYes_Pressed.png");
+        var yesDisabled = LoadUiSprite(NewCharUiDir + "/BtYes_Disabled.png");
+        var noNormal = LoadUiSprite(NewCharUiDir + "/BtNo_Normal.png");
+        var noHover = LoadUiSprite(NewCharUiDir + "/BtNo_Mouseover.png");
+        var noPressed = LoadUiSprite(NewCharUiDir + "/BtNo_Pressed.png");
+        var noDisabled = LoadUiSprite(NewCharUiDir + "/BtNo_Disabled.png");
+
+        var confirm = CreateSpriteButton("ConfirmButton", panel.transform, yesNormal ?? resources.background, resources);
+        SetBox(confirm.GetComponent<RectTransform>(), 0.684f, 0.381f, 0.804f, 0.506f);
+        SetButtonSprites(confirm.GetComponent<Button>(), yesNormal, yesHover, yesPressed, yesDisabled);
+
+        var cancel = CreateSpriteButton("CancelButton", panel.transform, noNormal ?? resources.background, resources);
+        SetBox(cancel.GetComponent<RectTransform>(), 0.816f, 0.381f, 0.936f, 0.506f);
+        SetButtonSprites(cancel.GetComponent<Button>(), noNormal, noHover, noPressed, noDisabled);
+
+        var status = CreateLabel("StatusText", "", panel.transform, 18, TextMain, TextAnchor.MiddleLeft, resources);
+        SetBox(status.rectTransform, 0.02f, 0.92f, 0.40f, 0.98f);
+        var err = CreateLabel("ErrorText", "", panel.transform, 16, TextError, TextAnchor.MiddleCenter, resources);
+        SetBox(err.rectTransform, 0.66f, 0.30f, 0.96f, 0.36f);
+
+        ApplyFont(panel, font);
+        SetLayer(panel);
+        PrefabUtility.SaveAsPrefabAsset(panel, CharCreatePath);
+        Object.DestroyImmediate(panel);
+        return AssetDatabase.LoadAssetAtPath<GameObject>(CharCreatePath);
+    }
+
+    private static GameObject BuildRoot(GameObject loginPrefab, GameObject chatPrefab, GameObject charCreatePrefab)
     {
         var root = new GameObject("LLGameUI", typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
         var canvas = root.GetComponent<Canvas>();
@@ -267,6 +423,14 @@ public static class LLGameUIBuilder
         chat.transform.SetParent(safeGo.transform, false);
         Stretch(chat.GetComponent<RectTransform>());
         chat.SetActive(false);
+
+        if (charCreatePrefab != null)
+        {
+            var charCreate = (GameObject)PrefabUtility.InstantiatePrefab(charCreatePrefab);
+            charCreate.transform.SetParent(safeGo.transform, false);
+            Stretch(charCreate.GetComponent<RectTransform>());
+            charCreate.SetActive(false);
+        }
 
         var pet = BuildPet();
         pet.transform.SetParent(safeGo.transform, false);
@@ -398,6 +562,34 @@ public static class LLGameUIBuilder
         text.fontSize = 22;
         text.color = Color.white;
         return go;
+    }
+
+    /// <summary>无文字按钮：LOL 原版的确定/取消文字已经烘在贴图里。</summary>
+    private static GameObject CreateSpriteButton(string name, Transform parent, Sprite sprite, DefaultControls.Resources resources)
+    {
+        var go = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(Button));
+        go.transform.SetParent(parent, false);
+        var img = go.GetComponent<Image>();
+        img.sprite = sprite;
+        img.type = Image.Type.Simple;
+        img.color = Color.white;
+        img.raycastTarget = true;
+        var btn = go.GetComponent<Button>();
+        btn.targetGraphic = img;
+        btn.transition = Selectable.Transition.SpriteSwap;
+        return go;
+    }
+
+    private static void SetButtonSprites(Button button, Sprite normal, Sprite hover, Sprite pressed, Sprite disabled)
+    {
+        if (button == null) return;
+        button.spriteState = new SpriteState
+        {
+            highlightedSprite = hover,
+            pressedSprite = pressed,
+            selectedSprite = hover,
+            disabledSprite = disabled
+        };
     }
 
     private static void ApplyFont(GameObject root, Font font)

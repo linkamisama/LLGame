@@ -27,6 +27,7 @@ public partial class GameClient
     private bool fishingActive;
     private Coroutine fishLoopCoroutine;
     private Text fishingHintText;
+    private Image fishingHintBg;
     private Text fishingMenuLabel;
     private int hintRemainShown = -1;
 
@@ -98,6 +99,8 @@ public partial class GameClient
 
         HideBestiaryPanel();
         HideBackpackPanel();
+        HideRankPanel();
+        HideRenamePanel();
         HideSettingsPanel();
         HideAboutPanel();
         if (!LoadFishingFrames()) return;
@@ -123,7 +126,7 @@ public partial class GameClient
             StopCoroutine(fishLoopCoroutine);
             fishLoopCoroutine = null;
         }
-        if (fishingHintText != null) fishingHintText.gameObject.SetActive(false);
+        if (fishingHintText != null) HideFishingHint();
 
         // 立刻回到待机第一帧，别让窗口缩小时还卡在钓鱼动作上
         if (petImage != null && idleFrames != null && idleFrames.Length > 0)
@@ -165,30 +168,81 @@ public partial class GameClient
         return true;
     }
 
+    // 钓鱼提示条：Canvas 参考分辨率就等于窗口像素（135×150），字号 8 在桌面上
+    // 就是 8px，玩家根本看不清。这里放到 12px，并加一层深色底，压在宠物头顶。
+    private const int FishingHintFontSize = 12;
+    private const float FishingHintMaxWidth = 127f;
+
     private void EnsureFishingHint()
     {
         if (fishingHintText != null || petPanel == null) return;
 
-        Text t = CreateMenuText(petPanel.transform, "FishingHint", "", 8, TextAnchor.MiddleCenter);
+        // 底：半透明深色，跟着文案自适应，保证压在任何宠物姿势上都读得清
+        GameObject bgGo = new GameObject("FishingHintBg", typeof(RectTransform), typeof(Image));
+        bgGo.transform.SetParent(petPanel.transform, false);
+        fishingHintBg = bgGo.GetComponent<Image>();
+        fishingHintBg.color = new Color(0.04f, 0.05f, 0.08f, 0.82f);
+        fishingHintBg.raycastTarget = false;
+        RectTransform bgRt = bgGo.GetComponent<RectTransform>();
+        bgRt.anchorMin = bgRt.anchorMax = new Vector2(0.5f, 1f);
+        bgRt.pivot = new Vector2(0.5f, 1f);
+        bgRt.anchoredPosition = new Vector2(0f, -1f);
+        bgRt.sizeDelta = new Vector2(FishingHintMaxWidth, 20f);
+
+        Text t = CreateMenuText(petPanel.transform, "FishingHint", "", FishingHintFontSize, TextAnchor.MiddleCenter);
         t.color = Color.white;
-        t.horizontalOverflow = HorizontalWrapMode.Overflow;
-        Outline ol = t.gameObject.AddComponent<Outline>();
-        ol.effectColor = new Color(0f, 0f, 0f, 0.8f);
-        ol.effectDistance = new Vector2(1.4f, -1.4f);
-        t.lineSpacing = 1f;
+        // 长鱼名换行，别冲出宠物格；行数不设上限，高度自己撑
+        t.horizontalOverflow = HorizontalWrapMode.Wrap;
         t.verticalOverflow = VerticalWrapMode.Overflow;
-        SetRect(t.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
-            new Vector2(4f, -30f), new Vector2(-4f, -3f), new Vector2(0.5f, 1f));
+        Outline ol = t.gameObject.AddComponent<Outline>();
+        ol.effectColor = new Color(0f, 0f, 0f, 0.9f);
+        ol.effectDistance = new Vector2(1f, -1f);
+        t.lineSpacing = 0.95f;
+        RectTransform rt = t.rectTransform;
+        rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 1f);
+        rt.pivot = new Vector2(0.5f, 1f);
+        rt.anchoredPosition = new Vector2(0f, -4f);
+        rt.sizeDelta = new Vector2(FishingHintMaxWidth - 8f, 20f);
         AssignMenuFont(t.gameObject);
         fishingHintText = t;
-        fishingHintText.gameObject.SetActive(false);
+        HideFishingHint();
+    }
+
+    /// <summary>提示条宽高跟着文案走：一行短话就一小块，长鱼名换行后自动变高。</summary>
+    private void FitFishingHint()
+    {
+        if (fishingHintText == null) return;
+        RectTransform rt = fishingHintText.rectTransform;
+        float maxW = FishingHintMaxWidth - 8f;
+        rt.sizeDelta = new Vector2(maxW, 20f);
+        float h = fishingHintText.preferredHeight;
+        float w = Mathf.Clamp(fishingHintText.preferredWidth, 40f, maxW);
+        rt.sizeDelta = new Vector2(w, h);
+        if (fishingHintBg != null)
+        {
+            RectTransform bgRt = fishingHintBg.rectTransform;
+            bgRt.sizeDelta = new Vector2(w + 8f, h + 6f);
+        }
+    }
+
+    private void HideFishingHint()
+    {
+        if (fishingHintText != null) fishingHintText.gameObject.SetActive(false);
+        if (fishingHintBg != null) fishingHintBg.gameObject.SetActive(false);
     }
 
     private void SetFishingHint(string text)
     {
         if (fishingHintText == null) return;
+        if (string.IsNullOrEmpty(text))
+        {
+            HideFishingHint();
+            return;
+        }
         fishingHintText.text = text;
-        fishingHintText.gameObject.SetActive(!string.IsNullOrEmpty(text));
+        fishingHintText.gameObject.SetActive(true);
+        if (fishingHintBg != null) fishingHintBg.gameObject.SetActive(true);
+        FitFishingHint();
     }
 
     /// <summary>右键菜单「鱼图鉴…」：只看历史收录记录。钓鱼中打开不收竿，宠物在下面继续演。</summary>
@@ -196,6 +250,8 @@ public partial class GameClient
     {
         HidePetMenu();
         HideBackpackPanel();
+        HideRankPanel();
+        HideRenamePanel();
         HideSettingsPanel();
         HideAboutPanel();
         if (bestiaryPanel == null) BuildBestiaryPanel();
@@ -229,6 +285,8 @@ public partial class GameClient
     {
         HidePetMenu();
         HideBestiaryPanel();
+        HideRankPanel();
+        HideRenamePanel();
         HideSettingsPanel();
         HideAboutPanel();
         if (backpackPanel == null) BuildBackpackPanel();
@@ -271,6 +329,8 @@ public partial class GameClient
         lastSellPreview = 0;
         if (bestiaryPanel != null) bestiaryPanel.SetActive(false);
         if (backpackPanel != null) backpackPanel.SetActive(false);
+        if (rankPanel != null) rankPanel.SetActive(false);
+        if (renamePanel != null) renamePanel.SetActive(false);
     }
 
     // ================================================================ 协议回包
