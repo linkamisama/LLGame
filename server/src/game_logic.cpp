@@ -29,6 +29,7 @@ int env_int(const char* name, int def) {
 GameLogic::GameLogic(TcpServer& server, IStorage& storage,
                      AccountStore& accounts, ProfileStore& profiles)
     : server_(server),
+      network_(server),
       storage_(storage),
       accounts_(accounts),
       profiles_(profiles),
@@ -113,6 +114,7 @@ void GameLogic::push_version_info(Session& session) {
 
 void GameLogic::register_handlers(Dispatcher& d) {
     using namespace std::placeholders;
+    network_.bind(d);
     d.on(C2S_LOGIN,
          std::bind(&GameLogic::handle_login, this, _1, _2));
     d.on(C2S_REGISTER,
@@ -129,6 +131,14 @@ void GameLogic::register_handlers(Dispatcher& d) {
     d.on(C2S_FISH_SELL, std::bind(&GameLogic::handle_fish_sell, this, _1, _2));
     d.on(C2S_VERSION_QUERY,
          std::bind(&GameLogic::handle_version_query, this, _1, _2));
+    d.on(C2S_CHAR_QUERY,
+         std::bind(&GameLogic::handle_character_query, this, _1, _2));
+    d.on(C2S_CHAR_CREATE,
+         std::bind(&GameLogic::handle_character_create, this, _1, _2));
+    d.on(C2S_RENAME,
+         std::bind(&GameLogic::handle_rename, this, _1, _2));
+    d.on(C2S_SAVE_CHAR,
+         std::bind(&GameLogic::handle_save_char, this, _1, _2));
 }
 
 bool GameLogic::split_credentials(const std::string& body, std::string& user,
@@ -144,18 +154,30 @@ bool GameLogic::split_credentials(const std::string& body, std::string& user,
 
 void GameLogic::complete_login(Session& session, const std::string& name,
                                std::uint32_t uid) {
-    session.set_name(name);
+    // 有角色的账号用角色名作为游戏内显示名；没有角色时先用账号名占位，
+    // 客户端创角成功后会再通过 C2S_CHAR_CREATE 把 session name 换掉。
+    std::string display_name = name;
+    if (uid != 0) {
+        Profile prof;
+        if (profiles_.get(uid, prof) && prof.character.created &&
+            !prof.character.name.empty()) {
+            display_name = prof.character.name;
+        }
+    }
+
+    network_.disconnect(session.id());
+    session.set_name(display_name);
     session.set_account_uid(uid);
     session.set_logged_in(true);
 
     Player p;
     p.id = session.id();
-    p.name = name;
+    p.name = display_name;
     storage_.save(p);
 
-    server_.broadcast(S2C_NOTIFY, name + " joined", session.id());
+    server_.broadcast(S2C_NOTIFY, display_name + " joined", session.id());
     broadcast_player_list();
-    log("logic", "login: " + name + " (uid=" + std::to_string(uid) + ")");
+    log("logic", "login: " + display_name + " (uid=" + std::to_string(uid) + ")");
 
     // 登录即推一次版本，客户端拿版本号决定要不要弹更新窗
     reload_update_info();
@@ -189,8 +211,12 @@ void GameLogic::handle_register(Session& session, const std::string& body) {
                          account_result_message(r));
         return;
     }
+    Profile prof;
+    const bool has_character = profiles_.get(uid, prof) && prof.character.created;
+    // 第 4 段固定为 GM 标记（注册账号一律 0），第 5 段告诉客户端有没有角色。
     server_.send_to(session.id(), S2C_REGISTER_RESP,
-                    "OK|" + std::to_string(uid));
+                    "OK|" + std::to_string(uid) + "|" + user + "|0|" +
+                        (has_character ? "1" : "0"));
     // 注册成功后直接视为登录，省去再发一次登录包
     complete_login(session, user, uid);
     log("logic", "registered: " + user);
@@ -213,8 +239,12 @@ void GameLogic::handle_account_login(Session& session,
                          account_result_message(r));
         return;
     }
+    Profile prof;
+    const bool has_character = profiles_.get(uid, prof) && prof.character.created;
+    // 第 4 段是 GM 标记，第 5 段是“是否已有角色”。客户端据此决定先创角还是进游戏。
     server_.send_to(session.id(), S2C_ACCOUNT_LOGIN_RESP,
-                    "OK|" + std::to_string(uid) + "|" + user);
+                    "OK|" + std::to_string(uid) + "|" + user + "|0|" +
+                        (has_character ? "1" : "0"));
     complete_login(session, user, uid);
 }
 
@@ -300,6 +330,232 @@ void GameLogic::broadcast_player_list() {
     server_.broadcast(S2C_PLAYER_LIST, oss.str());
 }
 
+// ---------------------------------------------------------------- 角色档案
+
+namespace {
+bool parse_character_body(const std::string& body, CharacterInfo& out);
+}
+
+void GameLogic::handle_character_query(Session& session,
+                                       const std::string& /*body*/) {
+    if (!session.logged_in()) {
+        server_.send_to(session.id(), S2C_CHAR_DATA, "ERR|not_logged_in");
+        return;
+    }
+    const std::uint32_t uid = session.account_uid();
+    if (uid == 0) {
+        server_.send_to(session.id(), S2C_CHAR_DATA, "ERR|need_account");
+        return;
+    }
+
+    Profile prof;
+    if (!profiles_.get(uid, prof) || !prof.character.created) {
+        server_.send_to(session.id(), S2C_CHAR_DATA, "ERR|no_character");
+        return;
+    }
+
+    server_.send_to(session.id(), S2C_CHAR_DATA,
+                    "OK|" + encode_character(prof.character));
+}
+
+void GameLogic::handle_character_create(Session& session,
+                                        const std::string& body) {
+    if (!session.logged_in()) {
+        server_.send_to(session.id(), S2C_CHAR_CREATE_RESP, "ERR|not_logged_in");
+        return;
+    }
+    const std::uint32_t uid = session.account_uid();
+    if (uid == 0) {
+        server_.send_to(session.id(), S2C_CHAR_CREATE_RESP, "ERR|need_account");
+        return;
+    }
+
+    Profile prof;
+    profiles_.get(uid, prof);
+    if (prof.character.created) {
+        server_.send_to(session.id(), S2C_CHAR_CREATE_RESP,
+                        "ERR|already_exists");
+        return;
+    }
+
+    CharacterInfo character;
+    if (!parse_character_body(body, character)) {
+        server_.send_to(session.id(), S2C_CHAR_CREATE_RESP,
+                        "ERR|invalid_character");
+        return;
+    }
+
+    prof.character = character;
+    if (!profiles_.save(prof)) {
+        server_.send_to(session.id(), S2C_CHAR_CREATE_RESP, "ERR|save_failed");
+        return;
+    }
+
+    // 创建成功后，聊天/排行榜/玩家列表立即改用角色名。
+    session.set_name(character.name);
+    Player p;
+    p.id = session.id();
+    p.name = character.name;
+    p.x = session.x();
+    p.y = session.y();
+    storage_.save(p);
+    broadcast_player_list();
+
+    server_.send_to(session.id(), S2C_CHAR_CREATE_RESP,
+                    "OK|" + character.name);
+    log("logic", "character created: " + character.name +
+                     " (uid=" + std::to_string(uid) + ")");
+}
+
+void GameLogic::handle_save_char(Session& session, const std::string& body) {
+    if (!session.logged_in()) {
+        server_.send_to(session.id(), S2C_SAVE_CHAR_RESP, "ERR|not_logged_in");
+        return;
+    }
+    const std::uint32_t uid = session.account_uid();
+    if (uid == 0) {
+        server_.send_to(session.id(), S2C_SAVE_CHAR_RESP, "ERR|guest account cannot save");
+        return;
+    }
+
+    // body: level|exp|hp|maxHp|mp|maxMp|str|dex|int|luk|ap|job
+    std::vector<std::string> f;
+    {
+        std::string cur;
+        for (char ch : body) {
+            if (ch == '|') {
+                f.push_back(cur);
+                cur.clear();
+            } else {
+                cur.push_back(ch);
+            }
+        }
+        f.push_back(cur);
+    }
+    if (f.size() != 12 && f.size() != 15) {
+        server_.send_to(session.id(), S2C_SAVE_CHAR_RESP, "ERR|bad_body");
+        return;
+    }
+
+    auto read_i = [](const std::string& s, std::int64_t& out) -> bool {
+        if (s.empty() || s.size() > 18) return false;
+        std::int64_t v = 0;
+        for (char ch : s) {
+            if (ch < '0' || ch > '9') return false;
+            v = v * 10 + static_cast<std::int64_t>(ch - '0');
+        }
+        out = v;
+        return true;
+    };
+
+    std::uint64_t level = 0, exp = 0;
+    std::int64_t hp = 0, max_hp = 0, mp = 0, max_mp = 0;
+    std::int64_t str = 0, dex = 0, int_ = 0, luk = 0, ap = 0, job = 0;
+    if (!parse_u64_text(f[0], level) || !parse_u64_text(f[1], exp) ||
+        !read_i(f[2], hp) || !read_i(f[3], max_hp) ||
+        !read_i(f[4], mp) || !read_i(f[5], max_mp) ||
+        !read_i(f[6], str) || !read_i(f[7], dex) ||
+        !read_i(f[8], int_) || !read_i(f[9], luk) ||
+        !read_i(f[10], ap) || !read_i(f[11], job)) {
+        server_.send_to(session.id(), S2C_SAVE_CHAR_RESP, "ERR|bad_number");
+        return;
+    }
+
+    // 和 decode_character 同一套上限，防客户端乱报
+    if (level < 1 || level > 200 || exp > 1000000000000ull ||
+        max_hp < 1 || max_hp > 1000000 || max_mp < 1 || max_mp > 1000000 ||
+        hp < 0 || hp > max_hp || mp < 0 || mp > max_mp ||
+        str < 0 || str > 9999 || dex < 0 || dex > 9999 ||
+        int_ < 0 || int_ > 9999 || luk < 0 || luk > 9999 ||
+        ap < 0 || ap > 1000 || job < 0 || job > 100) {
+        server_.send_to(session.id(), S2C_SAVE_CHAR_RESP, "ERR|out_of_range");
+        return;
+    }
+
+    Profile prof;
+    if (!profiles_.get(uid, prof) || !prof.character.created) {
+        server_.send_to(session.id(), S2C_SAVE_CHAR_RESP, "ERR|no_character");
+        return;
+    }
+
+    // 只允许涨等级，不许倒退（防旧缓存覆盖新进度）
+    if (level < prof.character.level) {
+        server_.send_to(session.id(), S2C_SAVE_CHAR_RESP, "ERR|level_regress");
+        return;
+    }
+
+    auto& c = prof.character;
+    if (f.size() == 15 && !read_location(f, 12, c)) {
+        server_.send_to(session.id(), S2C_SAVE_CHAR_RESP, "ERR|bad_location");
+        return;
+    }
+    c.level = static_cast<std::uint32_t>(level);
+    c.exp = exp;
+    c.max_hp = static_cast<std::int32_t>(max_hp);
+    c.hp = static_cast<std::int32_t>(hp);
+    c.max_mp = static_cast<std::int32_t>(max_mp);
+    c.mp = static_cast<std::int32_t>(mp);
+    c.str = static_cast<std::int32_t>(str);
+    c.dex = static_cast<std::int32_t>(dex);
+    c.int_ = static_cast<std::int32_t>(int_);
+    c.luk = static_cast<std::int32_t>(luk);
+    c.ap = static_cast<std::int32_t>(ap);
+    c.job = static_cast<std::int32_t>(job);
+
+    if (!profiles_.save(prof)) {
+        server_.send_to(session.id(), S2C_SAVE_CHAR_RESP, "ERR|storage error");
+        return;
+    }
+
+    server_.send_to(session.id(), S2C_SAVE_CHAR_RESP,
+                    "OK|" + std::to_string(c.level) + "|" + std::to_string(c.exp));
+    log("logic", "save char: uid=" + std::to_string(uid) + " lv=" +
+                     std::to_string(c.level) + " exp=" + std::to_string(c.exp));
+}
+
+void GameLogic::handle_rename(Session& session, const std::string& body) {
+    if (!session.logged_in()) {
+        server_.send_to(session.id(), S2C_RENAME_RESP, "ERR|not_logged_in");
+        return;
+    }
+    const std::uint32_t uid = session.account_uid();
+    if (uid == 0) {
+        server_.send_to(session.id(), S2C_RENAME_RESP,
+                        "ERR|guest account cannot rename");
+        return;
+    }
+
+    const std::string name = body;
+    if (!valid_character_name(name)) {
+        server_.send_to(session.id(), S2C_RENAME_RESP, "ERR|invalid nickname");
+        return;
+    }
+
+    Profile prof;
+    if (!profiles_.get(uid, prof) || !prof.character.created) {
+        server_.send_to(session.id(), S2C_RENAME_RESP, "ERR|no_character");
+        return;
+    }
+
+    prof.character.name = name;
+    if (!profiles_.save(prof)) {
+        server_.send_to(session.id(), S2C_RENAME_RESP, "ERR|storage error");
+        return;
+    }
+
+    session.set_name(name);
+    Player p;
+    p.id = session.id();
+    p.name = name;
+    p.x = session.x();
+    p.y = session.y();
+    storage_.save(p);
+    broadcast_player_list();
+
+    server_.send_to(session.id(), S2C_RENAME_RESP, "OK|" + name);
+    log("logic", "renamed: uid=" + std::to_string(uid) + " -> " + name);
+}
+
 // ---------------------------------------------------------------- 钓鱼与背包
 
 namespace {
@@ -357,6 +613,69 @@ std::uint16_t roll_len_cm10(std::mt19937& rng, std::uint8_t stars) {
 
 std::int64_t now_seconds() {
     return static_cast<std::int64_t>(std::time(nullptr));
+}
+
+// 创角包 body：21 段竖线分隔，顺序与 encode_character 一致。
+// name|female|face|hair|coat|pants|shoes|weapon|level|exp|hp|maxHp|mp|maxMp|str|dex|int|luk|ap|job|fame
+bool parse_character_body(const std::string& body, CharacterInfo& out) {
+    const auto f = split_char(body, '|');
+    if (f.size() != 21) return false;
+    if (!valid_character_name(f[0])) return false;
+
+    std::uint32_t female = 0;
+    std::uint32_t face = 0, hair = 0, coat = 0, pants = 0, shoes = 0, weapon = 0;
+    std::uint32_t level = 0, exp_low = 0;
+    std::uint32_t hp = 0, max_hp = 0, mp = 0, max_mp = 0;
+    std::uint32_t str = 0, dex = 0, int_ = 0, luk = 0;
+    std::uint32_t ap = 0, job = 0, fame = 0;
+    if (!parse_u32(f[1], female) || !parse_u32(f[2], face) ||
+        !parse_u32(f[3], hair) || !parse_u32(f[4], coat) ||
+        !parse_u32(f[5], pants) || !parse_u32(f[6], shoes) ||
+        !parse_u32(f[7], weapon) || !parse_u32(f[8], level) ||
+        !parse_u32(f[9], exp_low) || !parse_u32(f[10], hp) ||
+        !parse_u32(f[11], max_hp) || !parse_u32(f[12], mp) ||
+        !parse_u32(f[13], max_mp) || !parse_u32(f[14], str) ||
+        !parse_u32(f[15], dex) || !parse_u32(f[16], int_) ||
+        !parse_u32(f[17], luk) || !parse_u32(f[18], ap) ||
+        !parse_u32(f[19], job) || !parse_u32(f[20], fame)) {
+        return false;
+    }
+
+    if (female > 1 || face == 0 || hair == 0 || coat == 0 || pants == 0 ||
+        shoes == 0 || weapon == 0) {
+        return false;
+    }
+    if (level < 1 || level > 200) return false;
+    if (max_hp < 1 || max_hp > 1000000 || hp > max_hp) return false;
+    if (max_mp < 1 || max_mp > 1000000 || mp > max_mp) return false;
+    if (str > 9999 || dex > 9999 || int_ > 9999 || luk > 9999) return false;
+    if (ap > 1000 || job > 100 || fame > 1000) return false;
+
+    CharacterInfo c;
+    c.created = true;
+    c.name = f[0];
+    c.female = (female == 1);
+    c.face_id = face;
+    c.hair_id = hair;
+    c.coat_id = coat;
+    c.pants_id = pants;
+    c.shoes_id = shoes;
+    c.weapon_id = weapon;
+    c.level = level;
+    c.exp = exp_low;
+    c.hp = static_cast<std::int32_t>(hp);
+    c.max_hp = static_cast<std::int32_t>(max_hp);
+    c.mp = static_cast<std::int32_t>(mp);
+    c.max_mp = static_cast<std::int32_t>(max_mp);
+    c.str = static_cast<std::int32_t>(str);
+    c.dex = static_cast<std::int32_t>(dex);
+    c.int_ = static_cast<std::int32_t>(int_);
+    c.luk = static_cast<std::int32_t>(luk);
+    c.ap = static_cast<std::int32_t>(ap);
+    c.job = static_cast<std::int32_t>(job);
+    c.fame = static_cast<std::int32_t>(fame);
+    out = c;
+    return true;
 }
 
 }  // namespace
@@ -651,6 +970,7 @@ void GameLogic::handle_fish_sell(Session& session, const std::string& body) {
 }
 
 void GameLogic::on_disconnect(Session& session) {
+    network_.disconnect(session.id());
     if (session.logged_in()) {
         // 断线即作废进行中的这一竿：重连后重新抛，避免残留状态占着 uid
         if (session.account_uid() != 0) casts_.erase(session.account_uid());

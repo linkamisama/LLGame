@@ -62,7 +62,7 @@ public partial class GameClient : MonoBehaviour
 
     [Header("自动更新")]
     // 版本号用常量而非序列化字段：场景里残留的旧值会让客户端一直误判为旧版本
-    private const string ClientVersion = "1.2.9";
+    private const string ClientVersion = "1.2.10";
     private const string InternalFlagFileName = "internal.txt";
     /// <summary>内网包目录里带 internal.txt，构建脚本生成；外网包没有，才检查更新。</summary>
     private static bool IsInternalBuild
@@ -116,6 +116,19 @@ public partial class GameClient : MonoBehaviour
         public const ushort C2S_RENAME = 115;
         public const ushort S2C_RENAME_RESP = 215;
 
+        // 角色档案：登录后先查一次；没有角色就打开创角界面。
+        public const ushort C2S_CHAR_QUERY = 117;
+        public const ushort S2C_CHAR_DATA = 217;
+        public const ushort C2S_CHAR_CREATE = 118;
+        public const ushort S2C_CHAR_CREATE_RESP = 218;
+
+        // 地图里升级后回写角色数值：body "level|exp|hp|maxHp|mp|maxMp|str|dex|int|luk|ap|job"
+        public const ushort C2S_MAP_STATE = 121, C2S_MAP_HIT = 122, C2S_CHANNEL = 123;
+        public const ushort S2C_MAP_SELF = 321, S2C_MAP_PEER = 322, S2C_MAP_LEAVE = 323,
+            S2C_MAP_MOBS = 324, S2C_MAP_DAMAGE = 325, S2C_CHANNEL = 326, S2C_MAP_CONTACT = 327;
+        public const ushort C2S_SAVE_CHAR = 120;
+        public const ushort S2C_SAVE_CHAR_RESP = 220;
+
         // GM 频道：只有白名单账号（服务端按账号名判定）能发能收
         public const ushort C2S_GM_CHAT = 116;
         public const ushort S2C_GM_CHAT = 216;
@@ -150,6 +163,7 @@ public partial class GameClient : MonoBehaviour
     private bool loggedIn;
 
     // ---- 从 prefab 绑定的控件 ----
+    [SerializeField, Tooltip("场景中的 UI 实例。留空时运行时从 uiPrefab 创建。")]
     private GameObject uiRoot;
     private RectTransform safeRoot;
     private CanvasScaler canvasScaler;
@@ -257,7 +271,7 @@ public partial class GameClient : MonoBehaviour
     /// <summary>供外部读取当前连接状态文本。</summary>
     public string Status { get { return status; } }
 
-    void Awake()
+    protected virtual void Awake()
     {
         if (!BindUI())
         {
@@ -267,15 +281,17 @@ public partial class GameClient : MonoBehaviour
         }
     }
 
-    void Start()
+    protected IEnumerator Start()
     {
-        if (!enabled) return;
+        if (!enabled) yield break;
         // 读取上次记住的聊天窗口透明度
         if (!resetChatOpacityOnStart && PlayerPrefs.HasKey(ChatOpacityKey))
             chatOpacity = PlayerPrefs.GetFloat(ChatOpacityKey, chatOpacity);
         ApplyChatOpacity(chatOpacity);
         ApplyCommandLineOverrides();
         BuildPetMenu();
+        // 等待场景的 EventSystem 和 Canvas 完成初始化。
+        yield return null;
         Connect();
         if (!IsInternalBuild) StartCoroutine(CheckUpdateRoutine());
         // 临时自测：LLGAME_AUTOTEST=1 时自动登录并打开图鉴，方便截图验证布局
@@ -557,7 +573,8 @@ public partial class GameClient : MonoBehaviour
         CreateMenuItem(petMenu.transform, "RenameItem", "改名…", 236f, 46f, OpenRenamePanel);
         CreateMenuItem(petMenu.transform, "SettingsItem", "设置…", 286f, 46f, OpenSettingsPanel);
         CreateMenuItem(petMenu.transform, "AboutItem", "关于…", 336f, 46f, OpenAboutPanel);
-        CreateMenuItem(petMenu.transform, "QuitItem", "退出", 386f, 36f, Application.Quit);
+        CreateMenuItem(petMenu.transform, "EnterGameItem", "进入游戏", 386f, 46f, EnterGameFromMenu);
+        CreateMenuItem(petMenu.transform, "QuitItem", "退出", 432f, 36f, Application.Quit);
         AssignMenuFont(petMenu);
         petMenu.SetActive(false);
 
@@ -1142,14 +1159,19 @@ public partial class GameClient : MonoBehaviour
     /// <summary>实例化 prefab 并按约定名字找控件。缺任一必要节点都会报错并返回 false。</summary>
     private bool BindUI()
     {
-        if (uiPrefab == null)
+        if (uiRoot == null && uiPrefab == null)
+            uiRoot = GameObject.Find("LLGameUI");
+        if (uiRoot == null && uiPrefab == null)
         {
             Debug.LogError("[GameClient] uiPrefab 为空，请把 UI prefab 拖到 Inspector 的 uiPrefab 字段。");
             return false;
         }
 
-        uiRoot = Instantiate(uiPrefab, transform);
-        uiRoot.name = "LLGame_UI";
+        if (uiRoot == null)
+        {
+            uiRoot = Instantiate(uiPrefab);
+            uiRoot.name = "LLGame_UI";
+        }
 
         // 根节点必须是 Canvas
         if (uiRoot.GetComponent<Canvas>() == null)
@@ -1206,6 +1228,7 @@ public partial class GameClient : MonoBehaviour
         petPanel = petOk ? petPanel : null;
         if (!petOk)
             Debug.LogWarning("[GameClient] 桌宠节点不完整，将退回旧行为：登录后直接打开聊天页。");
+        SetupPetCharacter();
 
         bool charOk = true;
         BindCharCreateUI(ref charOk);
@@ -1243,7 +1266,7 @@ public partial class GameClient : MonoBehaviour
         }
         else if (petPanel != null)
         {
-            Debug.LogWarning("[GameClient] 待机序列帧为空，桌宠不会动。运行 LLGame > Build UI Prefabs 可自动绑定，或手动拖 8 张 idle_*.png 到 idleFrames。");
+            Debug.LogWarning("[GameClient] 旧 Kuromi 待机帧为空；纸娃娃桌宠仍会使用 actions.json 播放站立动作。");
         }
     }
 
@@ -1330,13 +1353,18 @@ public partial class GameClient : MonoBehaviour
 
     // ---------------------------------------------------------------- 网络
 
-    public void Connect()
+    private bool connecting;
+
+    public async void Connect()
     {
-        if (running) return;
+        if (running || connecting) return;
+        connecting = true;
         try
         {
             tcp = new TcpClient();
-            tcp.Connect(host, port);
+            SetStatus("连接中…");
+            await tcp.ConnectAsync(host, port);
+            if (this == null) return;
             stream = tcp.GetStream();
             running = true;
             loggedIn = false;
@@ -1353,12 +1381,15 @@ public partial class GameClient : MonoBehaviour
         }
         catch (Exception e)
         {
+            tcp?.Close();
+            if (this == null) return;
             SetStatus("连接失败: " + e.Message);
             Enqueue(() =>
             {
                 if (loginErrorText != null) loginErrorText.text = "连接失败: " + e.Message;
             });
         }
+        finally { connecting = false; }
     }
 
     public void Send(ushort cmd, string body = "")
@@ -1432,6 +1463,7 @@ public partial class GameClient : MonoBehaviour
             Enqueue(() =>
             {
                 Append("[系统] 连接断开");
+                if (mapMode != null) mapMode.Disconnected();
                 OnConnectionChanged?.Invoke(false);
             });
         }
@@ -1487,6 +1519,15 @@ public partial class GameClient : MonoBehaviour
                 Append("[系统] 登录: " + body);
                 OnLoginResult?.Invoke(body);
                 break;
+            case Cmd.S2C_MAP_SELF:
+            case Cmd.S2C_MAP_PEER:
+            case Cmd.S2C_MAP_LEAVE:
+            case Cmd.S2C_MAP_MOBS:
+            case Cmd.S2C_MAP_CONTACT:
+            case Cmd.S2C_MAP_DAMAGE:
+            case Cmd.S2C_CHANNEL:
+                if (InMapMode) mapMode.OnMapPacket(cmd, body);
+                break;
             case Cmd.S2C_CHAT:
             {
                 int sep = body.IndexOf('|');
@@ -1495,6 +1536,7 @@ public partial class GameClient : MonoBehaviour
                     string who = body.Substring(0, sep);
                     string text = body.Substring(sep + 1);
                     AppendToChannel(ChatChannelWorld, who + ": " + text);
+                    if (InMapMode) mapMode.MapMessage("世界", who, text);
                     NotifyPetNewMessage(who, text);
                     OnChat?.Invoke(who, text);
                 }
@@ -1525,6 +1567,7 @@ public partial class GameClient : MonoBehaviour
                 Append("[系统] " + body);
                 // 系统公告（上线/离开等）只提示气泡，不计入未读
                 NotifyPetNewMessage("系统", body, false);
+                if (InMapMode) mapMode.MapMessage("系统", "", body);
                 OnNotice?.Invoke(body);
                 break;
             case Cmd.S2C_PONG:
@@ -1552,6 +1595,15 @@ public partial class GameClient : MonoBehaviour
             case Cmd.S2C_RENAME_RESP:
                 OnRenameResponse(body);
                 break;
+            case Cmd.S2C_SAVE_CHAR_RESP:
+                OnSaveCharResponse(body);
+                break;
+            case Cmd.S2C_CHAR_DATA:
+                OnCharacterData(body);
+                break;
+            case Cmd.S2C_CHAR_CREATE_RESP:
+                OnCharacterCreateResponse(body);
+                break;
             case Cmd.S2C_GM_CHAT:
                 OnGmChat(body);
                 break;
@@ -1566,18 +1618,29 @@ public partial class GameClient : MonoBehaviour
     }
 
     /// <summary>登录/注册成功后：隐藏登录页，进入桌宠态（或旧 prefab 直接进聊天）。</summary>
-    private void ShowPet(string body)
+    private void ShowPet(string body, string displayNameOverride = null)
     {
         if (loggedIn) return;
         loggedIn = true;
 
         string[] parts = body.Split('|');
         string uid = parts.Length > 1 ? parts[1] : "?";
-        string name = parts.Length > 2
-            ? parts[2]
-            : (userInput != null ? userInput.text : "玩家");
+        string name = !string.IsNullOrEmpty(displayNameOverride)
+            ? displayNameOverride
+            : (parts.Length > 2
+                ? parts[2]
+                : (userInput != null ? userInput.text : "玩家"));
         playerUid = uid;
         playerName = name;
+        currentCharLook.wardrobe = CashWardrobe.Load(pendingAuthAccount);
+        if (mapMode != null)
+        {
+            mapMode.gameObject.SetActive(false);
+            Destroy(mapMode.gameObject);
+            mapMode = null;
+        }
+        lastProgress = null;
+        legacySave = false;
         // 登录回包第 4 段是 GM 标记：只有服务端认的白名单账号才有 "1"
         SetGmAccount(parts.Length > 3 && parts[3] == "1");
         UpdateChatUserLabel();
@@ -1594,6 +1657,7 @@ public partial class GameClient : MonoBehaviour
         {
             chatPanel.SetActive(false);
             petPanel.SetActive(true);
+            ApplyPetCharacter();
             SetUnreadCount(0);
             idleFrameIndex = 0;
             idleFrameTimer = 0f;
@@ -1613,6 +1677,9 @@ public partial class GameClient : MonoBehaviour
             if (chatPanel != null) chatPanel.SetActive(true);
             Append("[系统] 登录成功: " + name);
         }
+
+        // 初始玩家进游戏：直接进射手村地图（enterMapOnLogin 可关）
+        if (enterMapOnLogin) EnterMapMode();
     }
 
     /// <summary>双击桌宠 → 打开聊天窗口。</summary>
@@ -1648,6 +1715,7 @@ public partial class GameClient : MonoBehaviour
         if (petPanel != null)
         {
             petPanel.SetActive(true);
+            ApplyPetCharacter();
             SetWindowMode(true, true);
             OnEnterPetMode?.Invoke();
         }
@@ -1700,9 +1768,13 @@ public partial class GameClient : MonoBehaviour
     /// </summary>
     private void HandleChatShortcuts()
     {
-        if (!loggedIn) return;
         // 更新窗是模态的：只有「立即更新」可用，ESC / 回车 / 点背景一律不响应
         if (IsUpdatePanelOpen()) return;
+
+        // 调试入口：创角态 loggedIn 仍为 false，必须在登录判定之前接管（RQ-001）
+        if (TryHandleActionDebugKeys()) return;
+
+        if (!loggedIn) return;
 
         // 菜单/设置/图鉴/背包开着时：ESC 或点面板外关闭；此时不响应回车打开聊天
         bool menuOn = petMenu != null && petMenu.activeSelf;
@@ -1748,6 +1820,8 @@ public partial class GameClient : MonoBehaviour
         bool chatOpen = chatPanel != null && chatPanel.activeSelf;
         bool petMode = petPanel != null && petPanel.activeSelf && !chatOpen;
 
+        // F6/F7 动作调试已统一到 HandleChatShortcuts 开头（GameClient.ActionDebug.cs）
+
         // 桌宠态：回车直接打开聊天窗口
         if (petMode && (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter)))
         {
@@ -1787,8 +1861,8 @@ public partial class GameClient : MonoBehaviour
     // 设置/关于这类「正常窗口」开在宠物头顶，尺寸固定，不跟着宠物小窗一起缩放
     const float PanelWindowWidth = 360f;
     const float PanelWindowHeight = 320f;
-    // 右键菜单：标题 + 钓鱼/鱼图鉴/鱼背包/排行榜/改名/设置/关于/退出 八项
-    const float PetMenuHeight = 436f;
+    // 右键菜单：标题 + 钓鱼/鱼图鉴/鱼背包/排行榜/改名/设置/关于/进入游戏/退出 九项
+    const float PetMenuHeight = 484f;
 
     /// <summary>桌宠小窗，或在宠物头顶展开聊天条。编辑器里只改布局，不改系统窗口。</summary>
     private void SetWindowMode(bool petOnly, bool keepBottom)
@@ -2062,7 +2136,7 @@ public partial class GameClient : MonoBehaviour
         if (text != null) text.fontSize = fontSize;
     }
 
-    void Update()
+    protected void Update()
     {
         // 主线程队列：把后台线程收到的包派发到主线程
         lock (queueLock)
@@ -2085,49 +2159,56 @@ public partial class GameClient : MonoBehaviour
                 Mathf.Clamp01((s.y + s.height) / Screen.height));
         }
 
-        // 本机有按键时切到打字循环，停手一小会儿后回到待机
+        // 纸娃娃桌宠自己按 actions.json 播放；旧 Kuromi 序列帧只作为兜底。
         if (petPanel != null && petPanel.activeSelf && petImage != null && !fishingActive)
         {
-            int keys = KeyboardTypingWatch.ConsumeKeyDowns();
-            if (keys > 0 && typingFrames != null && typingFrames.Length > 0)
-                typingUntil = Time.unscaledTime + 0.55f;
-
-            bool typing = typingFrames != null && typingFrames.Length > 0 &&
-                          Time.unscaledTime < typingUntil;
-            if (typing)
+            if (petCharacterAnimator != null)
             {
-                if (!typingPose)
-                {
-                    typingPose = true;
-                    typingFrameIndex = 0;
-                    typingFrameTimer = 0f;
-                    petImage.sprite = typingFrames[0];
-                }
-                typingFrameTimer += Time.deltaTime;
-                float typingInterval = 1f / 12f;
-                while (typingFrameTimer >= typingInterval)
-                {
-                    typingFrameTimer -= typingInterval;
-                    typingFrameIndex = (typingFrameIndex + 1) % typingFrames.Length;
-                    petImage.sprite = typingFrames[typingFrameIndex];
-                }
+                KeyboardTypingWatch.ConsumeKeyDowns();
             }
-            else if (idleFrames != null && idleFrames.Length > 0)
+            else
             {
-                if (typingPose)
+                int keys = KeyboardTypingWatch.ConsumeKeyDowns();
+                if (keys > 0 && typingFrames != null && typingFrames.Length > 0)
+                    typingUntil = Time.unscaledTime + 0.55f;
+
+                bool typing = typingFrames != null && typingFrames.Length > 0 &&
+                              Time.unscaledTime < typingUntil;
+                if (typing)
                 {
-                    typingPose = false;
-                    idleFrameIndex = 0;
-                    idleFrameTimer = 0f;
-                    petImage.sprite = idleFrames[0];
+                    if (!typingPose)
+                    {
+                        typingPose = true;
+                        typingFrameIndex = 0;
+                        typingFrameTimer = 0f;
+                        petImage.sprite = typingFrames[0];
+                    }
+                    typingFrameTimer += Time.deltaTime;
+                    float typingInterval = 1f / 12f;
+                    while (typingFrameTimer >= typingInterval)
+                    {
+                        typingFrameTimer -= typingInterval;
+                        typingFrameIndex = (typingFrameIndex + 1) % typingFrames.Length;
+                        petImage.sprite = typingFrames[typingFrameIndex];
+                    }
                 }
-                idleFrameTimer += Time.deltaTime;
-                float interval = 1f / Mathf.Max(1f, idleFps);
-                while (idleFrameTimer >= interval)
+                else if (idleFrames != null && idleFrames.Length > 0)
                 {
-                    idleFrameTimer -= interval;
-                    idleFrameIndex = (idleFrameIndex + 1) % idleFrames.Length;
-                    petImage.sprite = idleFrames[idleFrameIndex];
+                    if (typingPose)
+                    {
+                        typingPose = false;
+                        idleFrameIndex = 0;
+                        idleFrameTimer = 0f;
+                        petImage.sprite = idleFrames[0];
+                    }
+                    idleFrameTimer += Time.deltaTime;
+                    float interval = 1f / Mathf.Max(1f, idleFps);
+                    while (idleFrameTimer >= interval)
+                    {
+                        idleFrameTimer -= interval;
+                        idleFrameIndex = (idleFrameIndex + 1) % idleFrames.Length;
+                        petImage.sprite = idleFrames[idleFrameIndex];
+                    }
                 }
             }
         }
@@ -2147,7 +2228,7 @@ public partial class GameClient : MonoBehaviour
                 ApplyChatOpacity(chatOpacity + delta, true);
         }
 
-        HandleChatShortcuts();
+        if (!InMapMode) HandleChatShortcuts();
 
         if (statusText != null)
             statusText.text = "状态: " + status + "  v" + DisplayVersion;
@@ -2180,7 +2261,7 @@ public partial class GameClient : MonoBehaviour
         Enqueue(() => status = v);
     }
 
-    void OnDestroy()
+    protected void OnDestroy()
     {
         running = false;
         try { stream?.Close(); tcp?.Close(); } catch { }

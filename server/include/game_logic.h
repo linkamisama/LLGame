@@ -12,6 +12,7 @@
 #include "profile_store.h"
 #include "storage.h"
 #include "tcp_server.h"
+#include "map_network.h"
 
 namespace net {
 
@@ -37,7 +38,10 @@ private:
     void handle_bag_query(Session& session, const std::string& body);
     void handle_fish_sell(Session& session, const std::string& body);
     void handle_version_query(Session& session, const std::string& body);
-
+    void handle_character_query(Session& session, const std::string& body);
+    void handle_character_create(Session& session, const std::string& body);
+    void handle_rename(Session& session, const std::string& body);
+    void handle_save_char(Session& session, const std::string& body);
     // 解析 "用户名|密码"，分隔符前为用户名，其后全部为密码（密码禁含 |）
     static bool split_credentials(const std::string& body, std::string& user,
                                   std::string& pass);
@@ -61,6 +65,7 @@ private:
     std::uint32_t pick_fish_of_stars(std::uint8_t stars);
 
     TcpServer& server_;
+    MapNetwork network_;
     IStorage& storage_;
     AccountStore& accounts_;
     ProfileStore& profiles_;

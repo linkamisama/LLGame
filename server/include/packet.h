@@ -62,6 +62,26 @@ enum Cmd : std::uint16_t {
     //   forced  "1" 表示强制更新（客户端不给「稍后」）
     C2S_VERSION_QUERY = 113,
     S2C_VERSION_INFO = 213,
+
+    // 角色档案：登录后先查一次；没有角色就由客户端打开创角界面。
+    // 117 -> 217: 查询, 回 "OK|name:female:face:...:fame[:mapId:x:y]" 或 "ERR|no_character"
+    C2S_CHAR_QUERY = 117,
+    S2C_CHAR_DATA = 217,
+    // 118 -> 218: 创建, body 为 21 段竖线分隔字段（与 character 序列化顺序一致）
+    //   回 "OK|角色名" 或 "ERR|原因"
+    C2S_CHAR_CREATE = 118,
+    S2C_CHAR_CREATE_RESP = 218,
+    // 115 -> 215: 改名（角色名），回 "OK|新名字" 或 "ERR|原因"
+    C2S_RENAME = 115,
+    S2C_RENAME_RESP = 215,
+    // 120 -> 220: 地图里打怪升级后回写角色数值（等级/经验/HP/MP/四维/AP/职业）
+    //   body: "level|exp|hp|maxHp|mp|maxMp|str|dex|int|luk|ap|job[|mapId|x|y]"
+    //   回 "OK|level|exp" 或 "ERR|原因"
+    C2S_SAVE_CHAR = 120,
+    S2C_SAVE_CHAR_RESP = 220,
+    C2S_MAP_STATE = 121, C2S_MAP_HIT = 122, C2S_CHANNEL = 123,
+    S2C_MAP_SELF = 321, S2C_MAP_PEER = 322, S2C_MAP_LEAVE = 323,
+    S2C_MAP_MOBS = 324, S2C_MAP_DAMAGE = 325, S2C_CHANNEL = 326, S2C_MAP_CONTACT = 327,
 };
 
 inline std::uint32_t read_u32_le(const char* p) {

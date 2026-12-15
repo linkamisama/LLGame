@@ -1,0 +1,6463 @@
+{
+  "source": "Character.wz 00002000/00012000 action alias frames",
+  "baseActions": [
+    "alert",
+    "dead",
+    "fly",
+    "ghostfly",
+    "ghostjump",
+    "ghostladder",
+    "ghostproneStab",
+    "ghostrope",
+    "ghostsit",
+    "ghoststand",
+    "ghostwalk",
+    "heal",
+    "jump",
+    "ladder",
+    "prone",
+    "proneStab",
+    "rope",
+    "shoot1",
+    "shoot2",
+    "shootF",
+    "sit",
+    "stabO1",
+    "stabO2",
+    "stabOF",
+    "stabT1",
+    "stabT2",
+    "stabTF",
+    "stand1",
+    "stand2",
+    "swingO1",
+    "swingO2",
+    "swingO3",
+    "swingOF",
+    "swingP1",
+    "swingP2",
+    "swingPF",
+    "swingT1",
+    "swingT2",
+    "swingT3",
+    "swingTF",
+    "walk1",
+    "walk2"
+  ],
+  "aliases": {
+    "Awakening": [
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 840
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 960
+      }
+    ],
+    "Earthquake": [
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -180
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -360
+      },
+      {
+        "action": "swingO2",
+        "frame": 1,
+        "delay": -90
+      },
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": -450
+      },
+      {
+        "action": "swingO2",
+        "frame": 2,
+        "delay": -90
+      },
+      {
+        "action": "swingO2",
+        "frame": 2,
+        "delay": 90
+      },
+      {
+        "action": "swingO2",
+        "frame": 2,
+        "delay": 180
+      },
+      {
+        "action": "swingO2",
+        "frame": 2,
+        "delay": 90
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 180
+      }
+    ],
+    "OnixBlessing": [
+      {
+        "action": "stand1",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": -840
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 240
+      },
+      {
+        "action": "stand1",
+        "frame": 0,
+        "delay": 840
+      }
+    ],
+    "airstrike": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -240
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -240
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": -240
+      },
+      {
+        "action": "swingT2",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingT1",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "swingT1",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "swingT1",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "swingT1",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "swingT2",
+        "frame": 2,
+        "delay": -120
+      },
+      {
+        "action": "swingT2",
+        "frame": 2,
+        "delay": -120
+      },
+      {
+        "action": "swingT2",
+        "frame": 2,
+        "delay": -120
+      },
+      {
+        "action": "swingT3",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -180
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 450
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 450
+      }
+    ],
+    "alert2": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 200
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 200
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 200
+      }
+    ],
+    "alert3": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -500
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -500
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 500
+      }
+    ],
+    "alert4": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -300
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -300
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 300
+      }
+    ],
+    "alert5": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -300
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 300
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 300
+      }
+    ],
+    "alert6": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 330
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 330
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 330
+      }
+    ],
+    "alert7": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 360
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 300
+      }
+    ],
+    "assassination": [
+      {
+        "action": "stand1",
+        "frame": 0,
+        "delay": -540
+      },
+      {
+        "action": "swingOF",
+        "frame": 0,
+        "delay": -80
+      },
+      {
+        "action": "swingOF",
+        "frame": 1,
+        "delay": -80
+      },
+      {
+        "action": "swingOF",
+        "frame": 2,
+        "delay": 80
+      },
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": 320
+      },
+      {
+        "action": "swingO3",
+        "frame": 0,
+        "delay": 80
+      },
+      {
+        "action": "swingO3",
+        "frame": 1,
+        "delay": 80
+      },
+      {
+        "action": "swingO3",
+        "frame": 2,
+        "delay": 80
+      },
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": 80
+      },
+      {
+        "action": "swingO2",
+        "frame": 1,
+        "delay": 80
+      },
+      {
+        "action": "swingO2",
+        "frame": 2,
+        "delay": 320
+      }
+    ],
+    "assassinationS": [
+      {
+        "action": "stabOF",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "stabOF",
+        "frame": 2,
+        "delay": 180
+      },
+      {
+        "action": "stabOF",
+        "frame": 2,
+        "delay": 180
+      }
+    ],
+    "assaulter": [
+      {
+        "action": "swingO1",
+        "frame": 0,
+        "delay": -600
+      },
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": 600
+      }
+    ],
+    "avenger": [
+      {
+        "action": "swingO3",
+        "frame": 0,
+        "delay": -720
+      },
+      {
+        "action": "swingO3",
+        "frame": 1,
+        "delay": 60
+      },
+      {
+        "action": "swingO3",
+        "frame": 2,
+        "delay": 60
+      }
+    ],
+    "backspin": [
+      {
+        "action": "swingP2",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingO2",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "swingO2",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "shoot2",
+        "frame": 3,
+        "delay": 480
+      }
+    ],
+    "backstep": [
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": 300
+      }
+    ],
+    "bamboo": [
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -720
+      },
+      {
+        "action": "swingPF",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingP2",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingP2",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "swingOF",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingT2",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "swingTF",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingO1",
+        "frame": 2,
+        "delay": -120
+      },
+      {
+        "action": "swingO3",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingO2",
+        "frame": 2,
+        "delay": -120
+      },
+      {
+        "action": "swingO2",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingTF",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingO1",
+        "frame": 2,
+        "delay": -120
+      },
+      {
+        "action": "swingO2",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingTF",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingTF",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingTF",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingTF",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingTF",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingTF",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingTF",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingTF",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingTF",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "swingTF",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "swingTF",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": 120
+      },
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": 120
+      },
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": 120
+      },
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": 120
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 240
+      }
+    ],
+    "blade": [
+      {
+        "action": "swingTF",
+        "frame": 0,
+        "delay": -90
+      },
+      {
+        "action": "swingTF",
+        "frame": 1,
+        "delay": -90
+      },
+      {
+        "action": "swingTF",
+        "frame": 2,
+        "delay": -90
+      },
+      {
+        "action": "swingTF",
+        "frame": 2,
+        "delay": -90
+      },
+      {
+        "action": "swingTF",
+        "frame": 2,
+        "delay": -90
+      },
+      {
+        "action": "swingTF",
+        "frame": 2,
+        "delay": -120
+      },
+      {
+        "action": "swingTF",
+        "frame": 2,
+        "delay": 60
+      },
+      {
+        "action": "swingTF",
+        "frame": 3,
+        "delay": 360
+      }
+    ],
+    "blast": [
+      {
+        "action": "stabO2",
+        "frame": 0,
+        "delay": -540
+      },
+      {
+        "action": "stabO2",
+        "frame": 1,
+        "delay": 300
+      }
+    ],
+    "blaze": [
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 240
+      }
+    ],
+    "blizzard": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -360
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -1800
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 1320
+      }
+    ],
+    "bloodyStorm": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 0
+      },
+      {
+        "action": "swingO3",
+        "frame": 0,
+        "delay": -90
+      },
+      {
+        "action": "swingOF",
+        "frame": 2,
+        "delay": -90
+      },
+      {
+        "action": "swingO3",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": -60
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": -60
+      },
+      {
+        "action": "stabOF",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "swingO3",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "swingOF",
+        "frame": 1,
+        "delay": 60
+      },
+      {
+        "action": "swingOF",
+        "frame": 2,
+        "delay": 60
+      },
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": 150
+      }
+    ],
+    "brandish1": [
+      {
+        "action": "swingOF",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "swingOF",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingOF",
+        "frame": 2,
+        "delay": -120
+      },
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": 120
+      },
+      {
+        "action": "stabOF",
+        "frame": 0,
+        "delay": 120
+      },
+      {
+        "action": "stabOF",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "stabOF",
+        "frame": 2,
+        "delay": 120
+      }
+    ],
+    "brandish2": [
+      {
+        "action": "swingT3",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "swingT3",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingT3",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "swingTF",
+        "frame": 0,
+        "delay": 120
+      },
+      {
+        "action": "swingTF",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "swingTF",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "swingTF",
+        "frame": 3,
+        "delay": 120
+      }
+    ],
+    "breathe_prepare": [
+      {
+        "action": "walk1",
+        "frame": 0,
+        "delay": 1
+      }
+    ],
+    "burster1": [
+      {
+        "action": "stabT1",
+        "frame": 0,
+        "delay": -300
+      },
+      {
+        "action": "stabT1",
+        "frame": 1,
+        "delay": -300
+      },
+      {
+        "action": "stabT1",
+        "frame": 2,
+        "delay": 150
+      },
+      {
+        "action": "stabTF",
+        "frame": 1,
+        "delay": 150
+      }
+    ],
+    "burster2": [
+      {
+        "action": "stabT1",
+        "frame": 0,
+        "delay": -300
+      },
+      {
+        "action": "stabT1",
+        "frame": 1,
+        "delay": -300
+      },
+      {
+        "action": "stabT1",
+        "frame": 2,
+        "delay": 150
+      },
+      {
+        "action": "stabTF",
+        "frame": 1,
+        "delay": 150
+      },
+      {
+        "action": "stabT2",
+        "frame": 2,
+        "delay": 150
+      }
+    ],
+    "cannon": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 780
+      }
+    ],
+    "chainAttack": [
+      {
+        "action": "swingO1",
+        "frame": 1,
+        "delay": 60
+      },
+      {
+        "action": "swingO1",
+        "frame": 2,
+        "delay": 60
+      },
+      {
+        "action": "swingOF",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "swingO2",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": 90
+      },
+      {
+        "action": "swingO3",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "swingOF",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": 90
+      },
+      {
+        "action": "swingO3",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "swingPF",
+        "frame": 2,
+        "delay": 240
+      },
+      {
+        "action": "swingOF",
+        "frame": 2,
+        "delay": 60
+      },
+      {
+        "action": "swingO1",
+        "frame": 2,
+        "delay": 270
+      },
+      {
+        "action": "swingOF",
+        "frame": 2,
+        "delay": 60
+      },
+      {
+        "action": "swingOF",
+        "frame": 2,
+        "delay": 60
+      },
+      {
+        "action": "swingPF",
+        "frame": 3,
+        "delay": 60
+      },
+      {
+        "action": "swingOF",
+        "frame": 1,
+        "delay": 60
+      },
+      {
+        "action": "swingOF",
+        "frame": 2,
+        "delay": 60
+      },
+      {
+        "action": "swingOF",
+        "frame": 1,
+        "delay": 60
+      },
+      {
+        "action": "swingOF",
+        "frame": 2,
+        "delay": 60
+      }
+    ],
+    "chainPull": [
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 330
+      },
+      {
+        "action": "swingO3",
+        "frame": 1,
+        "delay": 180
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": 150
+      }
+    ],
+    "chainlightning": [
+      {
+        "action": "swingO3",
+        "frame": 0,
+        "delay": -540
+      },
+      {
+        "action": "stabO2",
+        "frame": 1,
+        "delay": 240
+      }
+    ],
+    "clawCut": [
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -450
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 1080
+      }
+    ],
+    "combatStep": [
+      {
+        "action": "walk2",
+        "frame": 0,
+        "delay": 30
+      },
+      {
+        "action": "walk2",
+        "frame": 1,
+        "delay": 30
+      },
+      {
+        "action": "walk2",
+        "frame": 2,
+        "delay": 60
+      },
+      {
+        "action": "walk2",
+        "frame": 3,
+        "delay": 60
+      }
+    ],
+    "comboFenrir": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -90
+      },
+      {
+        "action": "swingT2",
+        "frame": 0,
+        "delay": -90
+      },
+      {
+        "action": "swingT2",
+        "frame": 1,
+        "delay": -90
+      },
+      {
+        "action": "swingPF",
+        "frame": 3,
+        "delay": -90
+      },
+      {
+        "action": "swingP2",
+        "frame": 2,
+        "delay": -90
+      },
+      {
+        "action": "stabTF",
+        "frame": 2,
+        "delay": -90
+      },
+      {
+        "action": "stabTF",
+        "frame": 2,
+        "delay": -360
+      },
+      {
+        "action": "stabT2",
+        "frame": 2,
+        "delay": 90
+      },
+      {
+        "action": "stabT2",
+        "frame": 2,
+        "delay": 540
+      }
+    ],
+    "comboSmash": [
+      {
+        "action": "swingOF",
+        "frame": 2,
+        "delay": -120
+      },
+      {
+        "action": "swingOF",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingOF",
+        "frame": 2,
+        "delay": -120
+      },
+      {
+        "action": "stabT2",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "stabT2",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "stabT2",
+        "frame": 2,
+        "delay": 600
+      }
+    ],
+    "comboTempest": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -1200
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -1200
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 600
+      }
+    ],
+    "coolingeffect": [
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": -240
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -90
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": 270
+      },
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 0
+      }
+    ],
+    "crossRoad": [
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -480
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 840
+      }
+    ],
+    "cyclone": [
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "swingTF",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "swingTF",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "swingTF",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "swingTF",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": 90
+      }
+    ],
+    "cyclone_after": [
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "swingTF",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "swingTF",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 90
+      }
+    ],
+    "cyclone_pre": [
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 450
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 180
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "swingTF",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "swingTF",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "swingTF",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "swingTF",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": 90
+      }
+    ],
+    "darkChain": [
+      {
+        "action": "swingO3",
+        "frame": 0,
+        "delay": -90
+      },
+      {
+        "action": "swingO2",
+        "frame": 2,
+        "delay": -90
+      },
+      {
+        "action": "swingO2",
+        "frame": 1,
+        "delay": -90
+      },
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": -90
+      },
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": -450
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": 540
+      }
+    ],
+    "darkFog": [
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -360
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": -90
+      },
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": -90
+      },
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": -1800
+      },
+      {
+        "action": "swingO2",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "swingO2",
+        "frame": 2,
+        "delay": 630
+      }
+    ],
+    "darkSpear": [
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "swingO2",
+        "frame": 1,
+        "delay": -60
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "stabO2",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "stabO2",
+        "frame": 1,
+        "delay": 720
+      }
+    ],
+    "darksight": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 100
+      }
+    ],
+    "dash": [
+      {
+        "action": "walk1",
+        "frame": 0,
+        "delay": 1
+      }
+    ],
+    "deathBlow1": [
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -90
+      },
+      {
+        "action": "swingPF",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "stabO2",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "stabO2",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "swingO1",
+        "frame": 2,
+        "delay": 120
+      }
+    ],
+    "deathBlow2": [
+      {
+        "action": "swingO2",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingO2",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "swingOF",
+        "frame": 0,
+        "delay": 120
+      }
+    ],
+    "deathBlow3": [
+      {
+        "action": "stabT2",
+        "frame": 2,
+        "delay": 120
+      }
+    ],
+    "deathBlow4": [
+      {
+        "action": "stabT2",
+        "frame": 2,
+        "delay": 120
+      }
+    ],
+    "deathBlow5": [
+      {
+        "action": "stabT1",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "swingOF",
+        "frame": 0,
+        "delay": 120
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 120
+      }
+    ],
+    "demolition": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -450
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 2670
+      }
+    ],
+    "doubleJump": [
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 720
+      }
+    ],
+    "doubleSwing": [
+      {
+        "action": "swingP2",
+        "frame": 2,
+        "delay": -90
+      },
+      {
+        "action": "swingPF",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "stabTF",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "stabTF",
+        "frame": 2,
+        "delay": 90
+      },
+      {
+        "action": "stabTF",
+        "frame": 2,
+        "delay": 90
+      }
+    ],
+    "doublefire": [
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": 360
+      },
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 0
+      }
+    ],
+    "doubleupper": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -300
+      },
+      {
+        "action": "swingOF",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "swingP2",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "swingP2",
+        "frame": 0,
+        "delay": 120
+      },
+      {
+        "action": "swingO3",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "stabO2",
+        "frame": 0,
+        "delay": 240
+      },
+      {
+        "action": "shoot2",
+        "frame": 3,
+        "delay": 120
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 0
+      }
+    ],
+    "dragonBreathe": [
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 360
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 90
+      }
+    ],
+    "dragonIceBreathe": [
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 270
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 90
+      }
+    ],
+    "dragonThrust": [
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": -90
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -90
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -540
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": -90
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 450
+      }
+    ],
+    "dragonstrike": [
+      {
+        "action": "swingP2",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingP2",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "swingOF",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingT2",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "swingTF",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingTF",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingTF",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingTF",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": -120
+      },
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": -120
+      },
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": -120
+      },
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": 120
+      }
+    ],
+    "drillrush": [
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      }
+    ],
+    "earthslug": [
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 30
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 30
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 30
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 30
+      }
+    ],
+    "eburster": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 180
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "swingO2",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 0
+      }
+    ],
+    "edrain": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 600
+      }
+    ],
+    "elementalReset": [
+      {
+        "action": "stand1",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": -120
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -600
+      },
+      {
+        "action": "swingO2",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": 240
+      },
+      {
+        "action": "swingO2",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "stand1",
+        "frame": 0,
+        "delay": 360
+      }
+    ],
+    "eorb": [
+      {
+        "action": "swingOF",
+        "frame": 0,
+        "delay": -630
+      },
+      {
+        "action": "swingOF",
+        "frame": 1,
+        "delay": -90
+      },
+      {
+        "action": "swingOF",
+        "frame": 1,
+        "delay": -90
+      },
+      {
+        "action": "swingOF",
+        "frame": 2,
+        "delay": 90
+      },
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": 180
+      },
+      {
+        "action": "stabT2",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 0
+      }
+    ],
+    "fake": [
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": 720
+      },
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 0
+      }
+    ],
+    "fatalBlow": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -142
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 270
+      },
+      {
+        "action": "swingO1",
+        "frame": 0,
+        "delay": 120
+      },
+      {
+        "action": "swingO1",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "swingO1",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "swingOF",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "swingOF",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "swingOF",
+        "frame": 2,
+        "delay": 90
+      },
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": 300
+      },
+      {
+        "action": "swingO1",
+        "frame": 0,
+        "delay": 120
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 90
+      }
+    ],
+    "finalBlow": [
+      {
+        "action": "swingT2",
+        "frame": 2,
+        "delay": -90
+      },
+      {
+        "action": "swingPF",
+        "frame": 2,
+        "delay": -90
+      },
+      {
+        "action": "swingPF",
+        "frame": 2,
+        "delay": -90
+      },
+      {
+        "action": "swingPF",
+        "frame": 2,
+        "delay": -90
+      },
+      {
+        "action": "swingPF",
+        "frame": 2,
+        "delay": -90
+      },
+      {
+        "action": "swingPF",
+        "frame": 2,
+        "delay": -90
+      },
+      {
+        "action": "swingPF",
+        "frame": 3,
+        "delay": 90
+      },
+      {
+        "action": "swingPF",
+        "frame": 3,
+        "delay": 90
+      },
+      {
+        "action": "swingPF",
+        "frame": 3,
+        "delay": 90
+      }
+    ],
+    "finalCharge": [
+      {
+        "action": "stabTF",
+        "frame": 2,
+        "delay": -120
+      },
+      {
+        "action": "stabTF",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "stabT2",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "stabT2",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "stabT2",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "stabT2",
+        "frame": 2,
+        "delay": 90
+      },
+      {
+        "action": "stabT2",
+        "frame": 2,
+        "delay": 90
+      },
+      {
+        "action": "stabT2",
+        "frame": 2,
+        "delay": 90
+      },
+      {
+        "action": "stabT2",
+        "frame": 2,
+        "delay": 90
+      },
+      {
+        "action": "stabT2",
+        "frame": 2,
+        "delay": 60
+      },
+      {
+        "action": "stabT2",
+        "frame": 2,
+        "delay": 60
+      }
+    ],
+    "finalCut": [
+      {
+        "action": "swingO1",
+        "frame": 2,
+        "delay": 180
+      },
+      {
+        "action": "swingO1",
+        "frame": 2,
+        "delay": 780
+      }
+    ],
+    "finalCutPrepare": [
+      {
+        "action": "swingOF",
+        "frame": 0,
+        "delay": 1200
+      }
+    ],
+    "finalToss": [
+      {
+        "action": "swingPF",
+        "frame": 3,
+        "delay": -90
+      },
+      {
+        "action": "swingPF",
+        "frame": 2,
+        "delay": 90
+      },
+      {
+        "action": "swingPF",
+        "frame": 2,
+        "delay": 90
+      },
+      {
+        "action": "swingPF",
+        "frame": 2,
+        "delay": 90
+      },
+      {
+        "action": "swingPF",
+        "frame": 2,
+        "delay": 30
+      },
+      {
+        "action": "swingP2",
+        "frame": 0,
+        "delay": 30
+      }
+    ],
+    "finishAttack": [
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -90
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -90
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -270
+      },
+      {
+        "action": "stabO2",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "stabO2",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "stabO2",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "stabO2",
+        "frame": 1,
+        "delay": 180
+      },
+      {
+        "action": "swingO1",
+        "frame": 0,
+        "delay": 90
+      }
+    ],
+    "finishAttack_link": [
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -30
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -30
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -90
+      },
+      {
+        "action": "stabO2",
+        "frame": 1,
+        "delay": 60
+      },
+      {
+        "action": "stabO2",
+        "frame": 1,
+        "delay": 60
+      },
+      {
+        "action": "stabO2",
+        "frame": 1,
+        "delay": 60
+      },
+      {
+        "action": "stabO2",
+        "frame": 1,
+        "delay": 60
+      },
+      {
+        "action": "swingO1",
+        "frame": 0,
+        "delay": 60
+      }
+    ],
+    "finishAttack_link2": [
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -30
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -30
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -30
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -90
+      },
+      {
+        "action": "stabO2",
+        "frame": 1,
+        "delay": 60
+      },
+      {
+        "action": "stabO2",
+        "frame": 1,
+        "delay": 60
+      },
+      {
+        "action": "stabO2",
+        "frame": 1,
+        "delay": 60
+      },
+      {
+        "action": "stabO2",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "swingOF",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 30
+      }
+    ],
+    "finishBlow1": [
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -60
+      },
+      {
+        "action": "swingPF",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "stabO2",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "stabO2",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "swingO1",
+        "frame": 2,
+        "delay": 120
+      }
+    ],
+    "finishBlow2": [
+      {
+        "action": "swingO2",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingO2",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "swingOF",
+        "frame": 0,
+        "delay": 120
+      }
+    ],
+    "finishBlow3": [
+      {
+        "action": "stabT2",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "stabT2",
+        "frame": 2,
+        "delay": 120
+      }
+    ],
+    "finishBlow4": [
+      {
+        "action": "stabT1",
+        "frame": 2,
+        "delay": 120
+      }
+    ],
+    "finishBlow5": [
+      {
+        "action": "swingOF",
+        "frame": 0,
+        "delay": 120
+      }
+    ],
+    "finishBlow6": [
+      {
+        "action": "swingOF",
+        "frame": 1,
+        "delay": -90
+      },
+      {
+        "action": "stabTF",
+        "frame": 1,
+        "delay": -90
+      },
+      {
+        "action": "stabTF",
+        "frame": 1,
+        "delay": -90
+      },
+      {
+        "action": "stabT1",
+        "frame": 0,
+        "delay": -90
+      },
+      {
+        "action": "stabT1",
+        "frame": 0,
+        "delay": 120
+      }
+    ],
+    "fireCircle": [
+      {
+        "action": "walk1",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": 240
+      },
+      {
+        "action": "swingO3",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "swingO3",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "swingO3",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 90
+      }
+    ],
+    "fireburner": [
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": -240
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -270
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 0
+      }
+    ],
+    "firestrike": [
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -480
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 60
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 60
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 60
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 120
+      }
+    ],
+    "fist": [
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": -90
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -90
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -270
+      },
+      {
+        "action": "stabOF",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "stabOF",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "stabO2",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "swingTF",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "stabOF",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "stabOF",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "swingT2",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "stabTF",
+        "frame": 2,
+        "delay": 90
+      },
+      {
+        "action": "swingOF",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "swingOF",
+        "frame": 2,
+        "delay": 90
+      },
+      {
+        "action": "swingT1",
+        "frame": 2,
+        "delay": 90
+      },
+      {
+        "action": "swingT1",
+        "frame": 2,
+        "delay": 90
+      },
+      {
+        "action": "stabOF",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "swingP2",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "swingOF",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "swingOF",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "swingOF",
+        "frame": 2,
+        "delay": 90
+      },
+      {
+        "action": "swingPF",
+        "frame": 3,
+        "delay": 90
+      }
+    ],
+    "flameWheel": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -90
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -90
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -90
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -90
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -450
+      },
+      {
+        "action": "swingO3",
+        "frame": 0,
+        "delay": -90
+      },
+      {
+        "action": "stabO2",
+        "frame": 1,
+        "delay": -90
+      },
+      {
+        "action": "stabO2",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "stabO2",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "stabO2",
+        "frame": 1,
+        "delay": 270
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 360
+      }
+    ],
+    "flamegear": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -630
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -630
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 180
+      }
+    ],
+    "flamethrower": [
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 60
+      }
+    ],
+    "flamethrower2": [
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 60
+      }
+    ],
+    "flamethrower_after": [
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 60
+      }
+    ],
+    "flamethrower_after2": [
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 60
+      }
+    ],
+    "flamethrower_pre": [
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 60
+      }
+    ],
+    "flamethrower_pre2": [
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 60
+      }
+    ],
+    "flashBang": [
+      {
+        "action": "swingO3",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "swingO3",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "swingO3",
+        "frame": 2,
+        "delay": 330
+      }
+    ],
+    "flashRain": [
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -1800
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 1980
+      }
+    ],
+    "float": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 1320
+      }
+    ],
+    "fly2": [
+      {
+        "action": "fly",
+        "frame": 1,
+        "delay": 0
+      }
+    ],
+    "fly2Move": [
+      {
+        "action": "fly",
+        "frame": 0,
+        "delay": 0
+      }
+    ],
+    "fly2Skill": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -150
+      },
+      {
+        "action": "stabTF",
+        "frame": 1,
+        "delay": -210
+      }
+    ],
+    "flyingAssaulter": [
+      {
+        "action": "swingPF",
+        "frame": 2,
+        "delay": 180
+      },
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": 90
+      },
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": 90
+      },
+      {
+        "action": "stabT1",
+        "frame": 2,
+        "delay": 90
+      },
+      {
+        "action": "stabT1",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "stabT1",
+        "frame": 2,
+        "delay": 450
+      },
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": 360
+      }
+    ],
+    "fullSwingDouble": [
+      {
+        "action": "stabT2",
+        "frame": 2,
+        "delay": -90
+      },
+      {
+        "action": "stabT2",
+        "frame": 2,
+        "delay": 60
+      },
+      {
+        "action": "stabT1",
+        "frame": 0,
+        "delay": 120
+      },
+      {
+        "action": "stabT1",
+        "frame": 2,
+        "delay": 150
+      }
+    ],
+    "fullSwingTriple": [
+      {
+        "action": "swingT2",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "swingT2",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "swingPF",
+        "frame": 2,
+        "delay": -60
+      },
+      {
+        "action": "swingPF",
+        "frame": 2,
+        "delay": -60
+      },
+      {
+        "action": "swingPF",
+        "frame": 2,
+        "delay": -90
+      },
+      {
+        "action": "swingPF",
+        "frame": 3,
+        "delay": 120
+      },
+      {
+        "action": "swingPF",
+        "frame": 3,
+        "delay": 120
+      },
+      {
+        "action": "swingPF",
+        "frame": 3,
+        "delay": 90
+      }
+    ],
+    "gatlingshot": [
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 30
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 30
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 30
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 30
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 30
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 30
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      }
+    ],
+    "gatlingshot2": [
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 30
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 30
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 30
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 30
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 30
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 30
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 30
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 30
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      }
+    ],
+    "genesis": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -900
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -900
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 900
+      }
+    ],
+    "ghostLettering": [
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": -180
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -90
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -630
+      },
+      {
+        "action": "swingO1",
+        "frame": 2,
+        "delay": 90
+      },
+      {
+        "action": "swingO1",
+        "frame": 2,
+        "delay": 90
+      },
+      {
+        "action": "swingO1",
+        "frame": 2,
+        "delay": 90
+      },
+      {
+        "action": "swingO1",
+        "frame": 2,
+        "delay": 90
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 360
+      }
+    ],
+    "giant": [
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 100
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 100
+      }
+    ],
+    "handgun": [
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": -240
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": 540
+      },
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 0
+      }
+    ],
+    "holyshield": [
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -300
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 840
+      }
+    ],
+    "homing": [
+      {
+        "action": "swingO3",
+        "frame": 0,
+        "delay": -720
+      },
+      {
+        "action": "swingO3",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "swingO3",
+        "frame": 2,
+        "delay": 120
+      }
+    ],
+    "icebreathe_prepare": [
+      {
+        "action": "walk1",
+        "frame": 0,
+        "delay": 1
+      }
+    ],
+    "illusion": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -270
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -90
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -630
+      },
+      {
+        "action": "swingO3",
+        "frame": 0,
+        "delay": -90
+      },
+      {
+        "action": "stabO2",
+        "frame": 1,
+        "delay": -90
+      },
+      {
+        "action": "stabO2",
+        "frame": 1,
+        "delay": 60
+      },
+      {
+        "action": "stabO2",
+        "frame": 1,
+        "delay": 60
+      },
+      {
+        "action": "stabO2",
+        "frame": 1,
+        "delay": 240
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 60
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 420
+      }
+    ],
+    "killingWing": [
+      {
+        "action": "stand1",
+        "frame": 0,
+        "delay": -270
+      },
+      {
+        "action": "swingO3",
+        "frame": 1,
+        "delay": -90
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": -90
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": -90
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": -90
+      },
+      {
+        "action": "swingO1",
+        "frame": 2,
+        "delay": 90
+      },
+      {
+        "action": "swingO1",
+        "frame": 2,
+        "delay": 90
+      },
+      {
+        "action": "swingO1",
+        "frame": 2,
+        "delay": 90
+      },
+      {
+        "action": "swingO2",
+        "frame": 2,
+        "delay": 450
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 90
+      }
+    ],
+    "knockback": [
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -450
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 600
+      }
+    ],
+    "ladder2": [
+      {
+        "action": "ladder",
+        "frame": 0,
+        "delay": 300
+      },
+      {
+        "action": "ladder",
+        "frame": 1,
+        "delay": 300
+      }
+    ],
+    "lasergun": [
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": 360
+      },
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 0
+      }
+    ],
+    "lightingBolt": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -240
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "swingO2",
+        "frame": 2,
+        "delay": -120
+      },
+      {
+        "action": "swingO2",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": 120
+      },
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": 120
+      },
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": 120
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 240
+      }
+    ],
+    "magic1": [
+      {
+        "action": "shootF",
+        "frame": 1,
+        "delay": -900
+      },
+      {
+        "action": "swingO3",
+        "frame": 1,
+        "delay": 200
+      },
+      {
+        "action": "swingO3",
+        "frame": 2,
+        "delay": 200
+      }
+    ],
+    "magic2": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -350
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 350
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 350
+      }
+    ],
+    "magic3": [
+      {
+        "action": "stand1",
+        "frame": 0,
+        "delay": -300
+      },
+      {
+        "action": "stand1",
+        "frame": 1,
+        "delay": 300
+      },
+      {
+        "action": "stand1",
+        "frame": 2,
+        "delay": 300
+      }
+    ],
+    "magic4": [
+      {
+        "action": "swingO3",
+        "frame": 0,
+        "delay": -800
+      },
+      {
+        "action": "swingO3",
+        "frame": 1,
+        "delay": 300
+      },
+      {
+        "action": "swingO3",
+        "frame": 2,
+        "delay": 300
+      }
+    ],
+    "magic5": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -720
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 240
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 240
+      }
+    ],
+    "magic6": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -300
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 360
+      }
+    ],
+    "magicBooster": [
+      {
+        "action": "stand1",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": -120
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -600
+      },
+      {
+        "action": "swingO2",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": 240
+      },
+      {
+        "action": "swingO2",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "stand1",
+        "frame": 0,
+        "delay": 360
+      }
+    ],
+    "magicFlare": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -270
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "swingO2",
+        "frame": 2,
+        "delay": -60
+      },
+      {
+        "action": "swingO2",
+        "frame": 1,
+        "delay": -210
+      },
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": 600
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 360
+      }
+    ],
+    "magicRegistance": [
+      {
+        "action": "stand1",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": -120
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -600
+      },
+      {
+        "action": "swingO2",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingO1",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "swingO1",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "swingO1",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 480
+      }
+    ],
+    "magicShield": [
+      {
+        "action": "stand1",
+        "frame": 0,
+        "delay": 120
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 840
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 120
+      },
+      {
+        "action": "stand1",
+        "frame": 0,
+        "delay": 960
+      }
+    ],
+    "magicmissile": [
+      {
+        "action": "walk1",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "swingO3",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingO3",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "swingO3",
+        "frame": 2,
+        "delay": 210
+      }
+    ],
+    "mapleHero": [
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 90
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 1350
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 720
+      }
+    ],
+    "mbooster": [
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 100
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 100
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 100
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 100
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 100
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 100
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 100
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 100
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 100
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 100
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 100
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 100
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 100
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 100
+      }
+    ],
+    "meteor": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -360
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -1800
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 1320
+      }
+    ],
+    "mine": [
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 1350
+      }
+    ],
+    "monsterBombPrepare": [
+      {
+        "action": "swingPF",
+        "frame": 1,
+        "delay": 1200
+      }
+    ],
+    "monsterBombThrow": [
+      {
+        "action": "swingOF",
+        "frame": 1,
+        "delay": 150
+      },
+      {
+        "action": "swingOF",
+        "frame": 2,
+        "delay": 150
+      },
+      {
+        "action": "swingO1",
+        "frame": 2,
+        "delay": 150
+      },
+      {
+        "action": "swingO1",
+        "frame": 2,
+        "delay": 150
+      },
+      {
+        "action": "swingOF",
+        "frame": 2,
+        "delay": 150
+      },
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": 150
+      },
+      {
+        "action": "swingPF",
+        "frame": 1,
+        "delay": 150
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 150
+      }
+    ],
+    "msummon": [
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      }
+    ],
+    "msummon2": [
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      }
+    ],
+    "nemesis": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -840
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -840
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 1560
+      }
+    ],
+    "ninjastorm": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -480
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 210
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 240
+      }
+    ],
+    "octopus": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 0
+      },
+      {
+        "action": "swingPF",
+        "frame": 3,
+        "delay": 90
+      },
+      {
+        "action": "stabT2",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "swingT2",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "swingP2",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "swingP2",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "swingT2",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": 270
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 0
+      }
+    ],
+    "overSwingDouble": [
+      {
+        "action": "swingPF",
+        "frame": 3,
+        "delay": -90
+      },
+      {
+        "action": "stabT1",
+        "frame": 2,
+        "delay": 90
+      },
+      {
+        "action": "swingPF",
+        "frame": 3,
+        "delay": 120
+      },
+      {
+        "action": "stabT1",
+        "frame": 2,
+        "delay": 120
+      }
+    ],
+    "overSwingTriple": [
+      {
+        "action": "stabTF",
+        "frame": 2,
+        "delay": -30
+      },
+      {
+        "action": "stabTF",
+        "frame": 2,
+        "delay": -60
+      },
+      {
+        "action": "swingPF",
+        "frame": 2,
+        "delay": -60
+      },
+      {
+        "action": "swingPF",
+        "frame": 2,
+        "delay": -60
+      },
+      {
+        "action": "swingPF",
+        "frame": 2,
+        "delay": -60
+      },
+      {
+        "action": "swingPF",
+        "frame": 2,
+        "delay": -60
+      },
+      {
+        "action": "swingPF",
+        "frame": 3,
+        "delay": 120
+      },
+      {
+        "action": "swingPF",
+        "frame": 3,
+        "delay": 120
+      },
+      {
+        "action": "swingPF",
+        "frame": 3,
+        "delay": 90
+      }
+    ],
+    "owlDead": [
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": 840
+      },
+      {
+        "action": "swingO1",
+        "frame": 0,
+        "delay": 450
+      }
+    ],
+    "paralyze": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -400
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 200
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 200
+      }
+    ],
+    "prone2": [
+      {
+        "action": "proneStab",
+        "frame": 0,
+        "delay": -700
+      },
+      {
+        "action": "proneStab",
+        "frame": 0,
+        "delay": 300
+      }
+    ],
+    "pyramid": [
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingPF",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingOF",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingP2",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "swingOF",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingTF",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingTF",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingTF",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": 120
+      },
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": 120
+      },
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": 120
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 120
+      }
+    ],
+    "quadBlow": [
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "stabO2",
+        "frame": 1,
+        "delay": -90
+      },
+      {
+        "action": "stabO2",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "stabO2",
+        "frame": 1,
+        "delay": 180
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 60
+      }
+    ],
+    "rapidfire": [
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": 60
+      }
+    ],
+    "rbooster": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 60
+      }
+    ],
+    "rbooster_after": [
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      }
+    ],
+    "rbooster_pre": [
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      }
+    ],
+    "recovery": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 30
+      }
+    ],
+    "recoveryAura": [
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": -120
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -360
+      },
+      {
+        "action": "jump",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "jump",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "swingO3",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingO2",
+        "frame": 2,
+        "delay": -480
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 360
+      }
+    ],
+    "resurrection": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -840
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -840
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 840
+      }
+    ],
+    "revive": [
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 200
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 200
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 200
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 200
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 200
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 200
+      }
+    ],
+    "rollingSpin": [
+      {
+        "action": "stabT1",
+        "frame": 2,
+        "delay": -120
+      },
+      {
+        "action": "stabT1",
+        "frame": 2,
+        "delay": -120
+      },
+      {
+        "action": "stabT1",
+        "frame": 2,
+        "delay": -120
+      },
+      {
+        "action": "stabT1",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "stabTF",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "stabTF",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "stabTF",
+        "frame": 2,
+        "delay": 120
+      }
+    ],
+    "rope2": [
+      {
+        "action": "rope",
+        "frame": 0,
+        "delay": 300
+      },
+      {
+        "action": "rope",
+        "frame": 1,
+        "delay": 300
+      }
+    ],
+    "rpunch": [
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -30
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -30
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -30
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -30
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -30
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -30
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -30
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 30
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 30
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 30
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 30
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 30
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 30
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 30
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      }
+    ],
+    "rush": [
+      {
+        "action": "stabT1",
+        "frame": 0,
+        "delay": 100
+      },
+      {
+        "action": "stabT1",
+        "frame": 2,
+        "delay": 500
+      }
+    ],
+    "rush2": [
+      {
+        "action": "stabOF",
+        "frame": 0,
+        "delay": 100
+      },
+      {
+        "action": "stabOF",
+        "frame": 2,
+        "delay": 500
+      }
+    ],
+    "sanctuary": [
+      {
+        "action": "stabOF",
+        "frame": 0,
+        "delay": -1080
+      },
+      {
+        "action": "stabOF",
+        "frame": 0,
+        "delay": 480
+      },
+      {
+        "action": "stabOF",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "stabOF",
+        "frame": 2,
+        "delay": 720
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 360
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 360
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 180
+      }
+    ],
+    "savage": [
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": -120
+      },
+      {
+        "action": "proneStab",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "swingO1",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": 120
+      },
+      {
+        "action": "stabOF",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "swingO3",
+        "frame": 2,
+        "delay": 120
+      }
+    ],
+    "screw": [
+      {
+        "action": "stabO2",
+        "frame": 1,
+        "delay": 600
+      },
+      {
+        "action": "swingP2",
+        "frame": 1,
+        "delay": 240
+      }
+    ],
+    "shockwave": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -1380
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 600
+      }
+    ],
+    "shoot6": [
+      {
+        "action": "shootF",
+        "frame": 0,
+        "delay": -480
+      },
+      {
+        "action": "shootF",
+        "frame": 1,
+        "delay": -160
+      },
+      {
+        "action": "shootF",
+        "frame": 2,
+        "delay": 260
+      }
+    ],
+    "shot": [
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": -240
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": 540
+      },
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 0
+      }
+    ],
+    "showdown": [
+      {
+        "action": "proneStab",
+        "frame": 0,
+        "delay": -900
+      },
+      {
+        "action": "swingOF",
+        "frame": 0,
+        "delay": -90
+      },
+      {
+        "action": "swingOF",
+        "frame": 1,
+        "delay": -90
+      },
+      {
+        "action": "swingOF",
+        "frame": 2,
+        "delay": -90
+      },
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": 180
+      }
+    ],
+    "siege": [
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      }
+    ],
+    "siege2": [
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 60
+      }
+    ],
+    "siege_after": [
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      }
+    ],
+    "siege_after2": [
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      }
+    ],
+    "siege_pre": [
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      }
+    ],
+    "siege_pre2": [
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      }
+    ],
+    "slashStorm1": [
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": -120
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "stabOF",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "swingO3",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "swingO3",
+        "frame": 2,
+        "delay": 120
+      }
+    ],
+    "slashStorm2": [
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": -120
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "stabOF",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "swingO3",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "swingOF",
+        "frame": 1,
+        "delay": 60
+      },
+      {
+        "action": "swingOF",
+        "frame": 2,
+        "delay": 90
+      },
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": 150
+      }
+    ],
+    "slow": [
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 600
+      },
+      {
+        "action": "swingO2",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "swingO1",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "swingO1",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "swingO1",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 480
+      }
+    ],
+    "smokeshell": [
+      {
+        "action": "swingOF",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "swingOF",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingOF",
+        "frame": 2,
+        "delay": -120
+      },
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": -180
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -360
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 270
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 270
+      }
+    ],
+    "snatch": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -630
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 180
+      }
+    ],
+    "somersault": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 0
+      },
+      {
+        "action": "swingPF",
+        "frame": 3,
+        "delay": 120
+      },
+      {
+        "action": "swingT2",
+        "frame": 0,
+        "delay": 120
+      },
+      {
+        "action": "swingP2",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "swingP2",
+        "frame": 0,
+        "delay": 120
+      },
+      {
+        "action": "swingP2",
+        "frame": 0,
+        "delay": 120
+      },
+      {
+        "action": "stabT2",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "swingPF",
+        "frame": 3,
+        "delay": 120
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 0
+      }
+    ],
+    "sonicBoom": [
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -1260
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 720
+      }
+    ],
+    "soulStone": [
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 600
+      },
+      {
+        "action": "swingO1",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "swingO1",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "swingO1",
+        "frame": 2,
+        "delay": 240
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 360
+      }
+    ],
+    "souldriver": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -800
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -800
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 1
+      }
+    ],
+    "stabD1": [
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -180
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 240
+      },
+      {
+        "action": "swingO3",
+        "frame": 2,
+        "delay": 150
+      },
+      {
+        "action": "stabT1",
+        "frame": 2,
+        "delay": 330
+      }
+    ],
+    "stormbreak": [
+      {
+        "action": "swingT3",
+        "frame": 0,
+        "delay": -90
+      },
+      {
+        "action": "swingT3",
+        "frame": 1,
+        "delay": -90
+      },
+      {
+        "action": "swingT3",
+        "frame": 2,
+        "delay": 90
+      },
+      {
+        "action": "swingT3",
+        "frame": 2,
+        "delay": 180
+      }
+    ],
+    "straight": [
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": -240
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 360
+      }
+    ],
+    "suddenRaid": [
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": -90
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -90
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -90
+      },
+      {
+        "action": "swingOF",
+        "frame": 0,
+        "delay": -90
+      },
+      {
+        "action": "swingOF",
+        "frame": 1,
+        "delay": -90
+      },
+      {
+        "action": "swingOF",
+        "frame": 2,
+        "delay": -360
+      },
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": -330
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -210
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 1350
+      }
+    ],
+    "superBody": [
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -60
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -600
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 300
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 60
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 420
+      }
+    ],
+    "swallow": [
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -1350
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 450
+      }
+    ],
+    "swallow_attack": [
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 600
+      }
+    ],
+    "swallow_loop": [
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 90
+      }
+    ],
+    "swingD1": [
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": -180
+      },
+      {
+        "action": "swingO2",
+        "frame": 2,
+        "delay": 300
+      },
+      {
+        "action": "swingO2",
+        "frame": 1,
+        "delay": 150
+      },
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": 300
+      }
+    ],
+    "swingD2": [
+      {
+        "action": "swingO2",
+        "frame": 0,
+        "delay": -180
+      },
+      {
+        "action": "swingO2",
+        "frame": 2,
+        "delay": 300
+      },
+      {
+        "action": "swingO2",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "swingOF",
+        "frame": 0,
+        "delay": 330
+      }
+    ],
+    "swingP1PoleArm": [
+      {
+        "action": "swingP1",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "swingP1",
+        "frame": 1,
+        "delay": -60
+      },
+      {
+        "action": "swingP1",
+        "frame": 2,
+        "delay": 360
+      }
+    ],
+    "swingP2PoleArm": [
+      {
+        "action": "swingP2",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "swingP2",
+        "frame": 1,
+        "delay": -60
+      },
+      {
+        "action": "swingP2",
+        "frame": 2,
+        "delay": 360
+      }
+    ],
+    "swingT2PoleArm": [
+      {
+        "action": "swingT2",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "swingT2",
+        "frame": 1,
+        "delay": -60
+      },
+      {
+        "action": "swingT2",
+        "frame": 2,
+        "delay": 360
+      }
+    ],
+    "timeleap": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -450
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -540
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": 450
+      }
+    ],
+    "tornadoDash": [
+      {
+        "action": "swingO3",
+        "frame": 2,
+        "delay": 90
+      },
+      {
+        "action": "swingO3",
+        "frame": 2,
+        "delay": 90
+      }
+    ],
+    "tornadoDashStop": [
+      {
+        "action": "swingOF",
+        "frame": 0,
+        "delay": 400
+      }
+    ],
+    "tornadoRush": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 0
+      },
+      {
+        "action": "swingOF",
+        "frame": 2,
+        "delay": 30
+      },
+      {
+        "action": "swingOF",
+        "frame": 2,
+        "delay": 60
+      },
+      {
+        "action": "swingOF",
+        "frame": 2,
+        "delay": 60
+      },
+      {
+        "action": "swingOF",
+        "frame": 1,
+        "delay": 60
+      },
+      {
+        "action": "swingOF",
+        "frame": 2,
+        "delay": 60
+      },
+      {
+        "action": "swingOF",
+        "frame": 2,
+        "delay": 60
+      },
+      {
+        "action": "swingOF",
+        "frame": 1,
+        "delay": 60
+      },
+      {
+        "action": "swingOF",
+        "frame": 2,
+        "delay": 90
+      },
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": 150
+      },
+      {
+        "action": "swingOF",
+        "frame": 3,
+        "delay": 330
+      }
+    ],
+    "torpedo": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 990
+      }
+    ],
+    "tripleBlow1": [
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -60
+      },
+      {
+        "action": "swingO1",
+        "frame": 0,
+        "delay": -120
+      },
+      {
+        "action": "swingO1",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingO1",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "swingO1",
+        "frame": 2,
+        "delay": 120
+      }
+    ],
+    "tripleBlow2": [
+      {
+        "action": "swingO3",
+        "frame": 0,
+        "delay": -90
+      },
+      {
+        "action": "swingO3",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "swingO1",
+        "frame": 1,
+        "delay": 90
+      }
+    ],
+    "tripleBlow3": [
+      {
+        "action": "stabO2",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 90
+      }
+    ],
+    "tripleStab": [
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingO1",
+        "frame": 1,
+        "delay": 120
+      },
+      {
+        "action": "swingO1",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "swingO3",
+        "frame": 0,
+        "delay": 120
+      },
+      {
+        "action": "swingO3",
+        "frame": 1,
+        "delay": 90
+      },
+      {
+        "action": "swingO3",
+        "frame": 2,
+        "delay": 150
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 150
+      }
+    ],
+    "tripleSwing": [
+      {
+        "action": "swingPF",
+        "frame": 1,
+        "delay": -60
+      },
+      {
+        "action": "proneStab",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "proneStab",
+        "frame": 0,
+        "delay": -60
+      },
+      {
+        "action": "swingPF",
+        "frame": 2,
+        "delay": -60
+      },
+      {
+        "action": "swingPF",
+        "frame": 2,
+        "delay": -90
+      },
+      {
+        "action": "swingP2",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "swingP2",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "swingP2",
+        "frame": 2,
+        "delay": 90
+      }
+    ],
+    "triplefire": [
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 90
+      },
+      {
+        "action": "stabO1",
+        "frame": 0,
+        "delay": 720
+      },
+      {
+        "action": "shoot2",
+        "frame": 0,
+        "delay": 0
+      }
+    ],
+    "upperStab": [
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -120
+      },
+      {
+        "action": "swingPF",
+        "frame": 3,
+        "delay": -120
+      },
+      {
+        "action": "swingPF",
+        "frame": 2,
+        "delay": 120
+      },
+      {
+        "action": "swingPF",
+        "frame": 2,
+        "delay": 120
+      }
+    ],
+    "vampire": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -450
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": -450
+      },
+      {
+        "action": "alert",
+        "frame": 2,
+        "delay": -450
+      }
+    ],
+    "wave": [
+      {
+        "action": "swingTF",
+        "frame": 1,
+        "delay": -60
+      },
+      {
+        "action": "swingTF",
+        "frame": 1,
+        "delay": -420
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": -60
+      },
+      {
+        "action": "stabO1",
+        "frame": 1,
+        "delay": 450
+      },
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": 60
+      }
+    ],
+    "wildbeast": [
+      {
+        "action": "sit",
+        "frame": 0,
+        "delay": 1530
+      }
+    ],
+    "windshot": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -600
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 660
+      }
+    ],
+    "windspear": [
+      {
+        "action": "alert",
+        "frame": 0,
+        "delay": -660
+      },
+      {
+        "action": "alert",
+        "frame": 1,
+        "delay": 540
+      }
+    ]
+  }
+}

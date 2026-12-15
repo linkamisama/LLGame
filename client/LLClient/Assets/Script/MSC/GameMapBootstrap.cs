@@ -1,0 +1,880 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
+
+/// <summary>
+/// 横版地图（Back / Tile / Obj / Foothold / Portal / Ladder / Life）的运行时入口。
+///
+/// 结构：
+///   GameMapMode
+///   ├── MapWorld      GameMapView（SpriteRenderer 铺地图，换图时整体重建）
+///   ├── PlayerRoot    PlayerWalker（世界坐标，脚底原点）
+///   │   └── DollCanvas  世界空间 Canvas（纸娃娃是 uGUI Image），1 单位 = 100 地图像素
+///   └── HudCanvas     Overlay Canvas（状态文字 / 回桌宠按钮 / 传送门提示）
+///
+/// 操作：←/A →/D 走，↑/W 上梯子·踩传送门，↓/S 下梯子，空格/Alt 跳，Q/E 缩放，R 回出生点。
+/// </summary>
+public class GameMapBootstrap : MonoBehaviour
+{
+    [Header("地图")]
+    public int mapId = 100000000;
+    public float zoom = 1f;
+
+    [Header("角色")]
+    public bool female;
+
+    /// <summary>角色职业 / 等级（来自账号角色数据），技能栏按职业出。</summary>
+    public int characterJob;
+    public int characterLevel = 1;
+
+    /// <summary>账号角色数值（等级/经验/HP/MP/属性/AP），地图里升级和消耗都在它上面算。</summary>
+    public MapInitialStats initialStats;
+
+    /// <summary>地图里的运行时数值（GameClient 定时回写服务端用）。</summary>
+    public PlayerStats Stats
+    {
+        get { return stats; }
+    }
+
+    /// <summary>外部传入的纸娃娃外观（登录后的角色）。为 null 时用默认外观。</summary>
+    [System.NonSerialized] public MapleCharacterLook externalLook;
+    [System.NonSerialized] public Vector2? resumePosition;
+
+    public bool TryGetPosition(out Vector2Int point)
+    {
+        point = default;
+        if (view == null || view.Map == null || walker == null || view.SpriteCount == 0) return false;
+        point = Vector2Int.RoundToInt(walker.Position);
+        return true;
+    }
+
+    /// <summary>是否画「回桌宠」按钮（GameClient 打开地图模式时用）。</summary>
+    public bool showExitButton;
+
+    /// <summary>点「回桌宠」时回调。</summary>
+    public System.Action onExitRequested;
+
+    private GameMapView view;
+    private PlayerWalker walker;
+    private PlayerCombat combat;
+    private PlayerSkills skills;
+    private PlayerStats stats;
+    private SkillEffectPlayer effectPlayer;
+    private MapCameraFollow follow;
+    private MapleCharacterAnimator animator;
+    private MapleCharacterRenderer dollRenderer;
+    private MapleCharacterLook activeLook;
+    private Camera cam;
+    private RectTransform hudCanvas;
+    private Text hud;
+    private MapVitals vitals;
+    private Text prompt;
+    private Text skillLine;
+
+    private GameObject talkPanel;
+    private Text talkName;
+    private Text talkBody;
+
+    private MapBagUI bag;
+    private MapCashShop shop;
+    [System.NonSerialized] public GameClient client;
+    private MapOnline online;
+    private bool chatting;
+
+    public void OnMapPacket(ushort cmd, string body) => online?.Packet(cmd, body);
+    public void MapMessage(string kind, string name, string text) => online?.Message(kind, name, text);
+
+    public void Disconnected()
+    {
+        online?.Leave(false);
+        online?.Message("系统", "", "连接已断开，请重新登录");
+        online = null;
+        if (chatting) EndChat();
+        if (view != null)
+            foreach (var mob in view.Actors) mob.Offline();
+    }
+
+    private void LateUpdate()
+    {
+        if (view == null || view.Map == null || walker == null || activeLook == null) return;
+        if (shop != null && shop.IsOpen) return;
+        online?.Tick(activeLook);
+        walker.CheckOfflineContact();
+        vitals?.Refresh(stats);
+    }
+
+    private void EndChat()
+    {
+        online?.CancelInput();
+        chatting = false;
+        if (walker != null) walker.SetInputBlocked(talkingNpc != null || (shop != null && shop.IsOpen));
+    }
+
+    private MapActor talkingNpc;
+    private string[] talkLines;
+    private int talkIndex;
+
+    private static readonly Vector2 ReferenceViewport = new Vector2(960f, 540f);
+
+    private void Start()
+    {
+        try
+        {
+            Build();
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogException(e);
+            ShowFatal("地图初始化异常：\n" + e.GetType().Name + ": " + e.Message +
+                      "\n\n完整堆栈看 Console");
+        }
+    }
+
+    /// <summary>换外观（角色数据晚到 / 换装后调用）。</summary>
+    public void RefreshLook(MapleCharacterLook look)
+    {
+        externalLook = look;
+        if (look != null) activeLook = look;
+        if (animator != null && activeLook != null)
+        {
+            animator.Configure(activeLook);
+            animator.Play("stand1", true);
+        }
+        if (combat != null && activeLook != null)
+            combat.Configure(view, walker, animator, activeLook, stats);
+        if (skills != null && activeLook != null)
+            skills.Configure(view, walker, animator, effectPlayer, activeLook, stats, characterJob, characterLevel);
+    }
+
+    private void Build()
+    {
+        if (GameObject.Find("MapCanvas") != null)
+        {
+            Debug.LogWarning("[GameMap] 场景里已经有 MapCanvas，跳过重复构建");
+            return;
+        }
+
+        cam = EnsureCamera();
+        EnsureEventSystem();
+        var font = LoadFont();
+
+        BuildWorld();
+        BuildPlayer();
+        BuildHud(font);
+
+        Debug.Log("[GameMap] 开始加载地图 " + mapId);
+        if (resumePosition.HasValue)
+        {
+            var point = resumePosition.Value;
+            resumePosition = null;
+            var saved = Resources.Load<TextAsset>("MSC/Map/" + mapId) != null ? MapData.Load(mapId) : null;
+            var bounds = saved?.Data.bounds;
+            if (bounds != null && point.x >= bounds.left && point.x <= bounds.right &&
+                point.y >= bounds.top && point.y <= bounds.bottom)
+            {
+                LoadMap(mapId, null, saved, point);
+                return;
+            }
+            mapId = 100000000;
+        }
+        LoadMap(mapId, null);
+    }
+
+    // ------------------------------------------------------------------
+    // 世界 / 角色 / UI
+    // ------------------------------------------------------------------
+    private void BuildWorld()
+    {
+        var go = new GameObject("MapWorld");
+        go.transform.SetParent(transform, false);
+        view = go.AddComponent<GameMapView>();
+        view.Zoom = zoom;
+        view.onActorKilled = OnActorKilled;
+    }
+
+    private void BuildPlayer()
+    {
+        // 纸娃娃的每个部位都是 uGUI Image，必须挂在 Canvas 下；
+        // 用一个 1:100 的世界空间 Canvas，让 Canvas 像素 = 地图像素。
+        var root = new GameObject("PlayerRoot");
+        root.transform.SetParent(transform, false);
+
+        var canvasGo = new GameObject("DollCanvas", typeof(RectTransform), typeof(Canvas));
+        canvasGo.transform.SetParent(root.transform, false);
+        var canvas = canvasGo.GetComponent<Canvas>();
+        canvas.renderMode = RenderMode.WorldSpace;
+        canvas.sortingOrder = GameMapView.ActorOrderBase;
+        var rt = canvasGo.GetComponent<RectTransform>();
+        rt.sizeDelta = new Vector2(120f, 120f);
+        rt.localScale = new Vector3(1f / GameMapView.PixelsPerUnit, 1f / GameMapView.PixelsPerUnit, 1f);
+        rt.localPosition = Vector3.zero;
+
+        var renderer = canvasGo.AddComponent<MapleCharacterRenderer>();
+        dollRenderer = renderer;
+        animator = canvasGo.AddComponent<MapleCharacterAnimator>();
+        activeLook = externalLook != null ? externalLook : BuildDefaultLook();
+        animator.Configure(activeLook);
+        // 技能特效和纸娃娃共用这张 1:100 的世界空间 Canvas：
+        // WZ 的 origin（脚下）/ 手部锚点都是画布像素，直接对得上。
+        effectPlayer = canvasGo.AddComponent<SkillEffectPlayer>();
+        effectPlayer.anchorOffset = Vector2.zero;
+        effectPlayer.scale = 1f;
+
+        walker = root.AddComponent<PlayerWalker>();
+        combat = root.AddComponent<PlayerCombat>();
+        skills = root.AddComponent<PlayerSkills>();
+        stats = root.AddComponent<PlayerStats>();
+        stats.Configure(initialStats);
+        stats.ApplyEquipment(activeLook);
+        view.BindPlayerCanvas(canvas);
+
+        follow = gameObject.AddComponent<MapCameraFollow>();
+        follow.view = view;
+        follow.target = walker;
+        follow.cam = cam;
+    }
+
+    private MapleCharacterLook BuildDefaultLook()
+    {
+        var look = new MapleCharacterLook();
+        look.SetDefault(female);
+        return look;
+    }
+
+    private void BuildHud(Font font)
+    {
+        var canvasGo = new GameObject("MapCanvas", typeof(RectTransform), typeof(Canvas),
+            typeof(CanvasScaler), typeof(GraphicRaycaster));
+        canvasGo.transform.SetParent(transform, false);
+        var canvas = canvasGo.GetComponent<Canvas>();
+        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.sortingOrder = 100;
+        var scaler = canvasGo.GetComponent<CanvasScaler>();
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.referenceResolution = ReferenceViewport;
+        scaler.matchWidthOrHeight = 0.5f;
+        hudCanvas = canvasGo.GetComponent<RectTransform>();
+
+        vitals = new MapVitals(hudCanvas, font);
+        var hudGo = new GameObject("Hud", typeof(RectTransform), typeof(Text));
+        hudGo.transform.SetParent(hudCanvas, false);
+        var hudRt = hudGo.GetComponent<RectTransform>();
+        hudRt.anchorMin = new Vector2(0f, 1f);
+        hudRt.anchorMax = new Vector2(0f, 1f);
+        hudRt.pivot = new Vector2(0f, 1f);
+        hudRt.anchoredPosition = new Vector2(14f, -92f);
+        hudRt.sizeDelta = new Vector2(880f, 76f);
+        hud = hudGo.GetComponent<Text>();
+        hud.font = font;
+        hud.fontSize = 14;
+        hudGo.AddComponent<Shadow>().effectDistance = new Vector2(1, -1);
+        hud.alignment = TextAnchor.UpperLeft;
+        hud.color = new Color(1f, 1f, 1f, 0.92f);
+        hud.raycastTarget = false;
+        hud.horizontalOverflow = HorizontalWrapMode.Overflow;
+        hud.verticalOverflow = VerticalWrapMode.Overflow;
+
+        var promptGo = new GameObject("Prompt", typeof(RectTransform), typeof(Text));
+        promptGo.transform.SetParent(hudCanvas, false);
+        var promptRt = promptGo.GetComponent<RectTransform>();
+        promptRt.anchorMin = new Vector2(0.5f, 0f);
+        promptRt.anchorMax = new Vector2(0.5f, 0f);
+        promptRt.pivot = new Vector2(0.5f, 0f);
+        promptRt.anchoredPosition = new Vector2(0f, 70f);
+        promptRt.sizeDelta = new Vector2(600f, 40f);
+        prompt = promptGo.GetComponent<Text>();
+        prompt.font = font;
+        prompt.fontSize = 22;
+        prompt.alignment = TextAnchor.MiddleCenter;
+        prompt.color = new Color(1f, 0.95f, 0.55f, 0.95f);
+        prompt.raycastTarget = false;
+
+        var skillGo = new GameObject("SkillBar", typeof(RectTransform), typeof(Text));
+        skillGo.transform.SetParent(hudCanvas, false);
+        var skillRt = skillGo.GetComponent<RectTransform>();
+        skillRt.anchorMin = new Vector2(0f, 0f);
+        skillRt.anchorMax = new Vector2(1f, 0f);
+        skillRt.pivot = new Vector2(0.5f, 0f);
+        skillRt.anchoredPosition = new Vector2(0f, 12f);
+        skillRt.sizeDelta = new Vector2(-28f, 34f);
+        skillLine = skillGo.GetComponent<Text>();
+        skillLine.font = font;
+        skillLine.fontSize = 17;
+        skillLine.alignment = TextAnchor.MiddleCenter;
+        skillLine.color = new Color(0.85f, 0.95f, 1f, 0.95f);
+        skillLine.raycastTarget = false;
+        skillLine.horizontalOverflow = HorizontalWrapMode.Overflow;
+
+        if (client != null) online = new MapOnline(client, view, walker, animator, hudCanvas, font, cam);
+        if (showExitButton) BuildExitButton(font);
+
+        BuildTalkPanel(font);
+
+        // 背包 / 装备（I 开关）
+        bag = gameObject.AddComponent<MapBagUI>();
+        bag.Build(hudCanvas, font, stats, activeLook, EquipItem, () => OpenShop(true));
+        shop = new MapCashShop(hudCanvas, font, () => OpenShop(false), CloseShop,
+            () => animator.Configure(activeLook));
+    }
+
+    private void OpenShop(bool closet)
+    {
+        if (shop == null || shop.IsOpen || talkingNpc != null || view.Map == null) return;
+        EndChat();
+        if (!shop.Open(activeLook, closet))
+        {
+            view.ShowText(PlayerWorld() + Vector3.up, "商城数据暂不可用", Color.yellow);
+            return;
+        }
+        online?.Leave();
+        bag.Close();
+        walker.ConsumeNpcRequest();
+        walker.ConsumePortalRequest();
+        walker.SetInputBlocked(true);
+    }
+
+    private void CloseShop()
+    {
+        if (shop == null || !shop.IsOpen) return;
+        shop.Hide();
+        if (walker != null) walker.SetInputBlocked(talkingNpc != null);
+    }
+
+    private void OnDisable()
+    {
+        online?.Leave();
+        if (chatting) EndChat();
+        CloseShop();
+    }
+
+    /// <summary>底部对话框：NPC 名字 + 台词，↑/空格 继续，Esc 关掉。</summary>
+    private void BuildTalkPanel(Font font)
+    {
+        talkPanel = new GameObject("TalkPanel", typeof(RectTransform), typeof(Image));
+        talkPanel.transform.SetParent(hudCanvas, false);
+        var panelRt = talkPanel.GetComponent<RectTransform>();
+        panelRt.anchorMin = new Vector2(0.08f, 0f);
+        panelRt.anchorMax = new Vector2(0.92f, 0f);
+        panelRt.pivot = new Vector2(0.5f, 0f);
+        panelRt.anchoredPosition = new Vector2(0f, 52f);
+        panelRt.sizeDelta = new Vector2(0f, 132f);
+        var bg = talkPanel.GetComponent<Image>();
+        bg.color = new Color(0.02f, 0.03f, 0.05f, 0.82f);
+        bg.raycastTarget = false;
+
+        var nameGo = new GameObject("TalkName", typeof(RectTransform), typeof(Text));
+        nameGo.transform.SetParent(talkPanel.transform, false);
+        var nameRt = nameGo.GetComponent<RectTransform>();
+        nameRt.anchorMin = new Vector2(0f, 1f);
+        nameRt.anchorMax = new Vector2(1f, 1f);
+        nameRt.pivot = new Vector2(0f, 1f);
+        nameRt.offsetMin = new Vector2(16f, -34f);
+        nameRt.offsetMax = new Vector2(-16f, -6f);
+        talkName = nameGo.GetComponent<Text>();
+        talkName.font = font;
+        talkName.fontSize = 20;
+        talkName.fontStyle = FontStyle.Bold;
+        talkName.alignment = TextAnchor.MiddleLeft;
+        talkName.color = new Color(1f, 0.85f, 0.35f);
+        talkName.raycastTarget = false;
+
+        var bodyGo = new GameObject("TalkBody", typeof(RectTransform), typeof(Text));
+        bodyGo.transform.SetParent(talkPanel.transform, false);
+        var bodyRt = bodyGo.GetComponent<RectTransform>();
+        bodyRt.anchorMin = new Vector2(0f, 0f);
+        bodyRt.anchorMax = new Vector2(1f, 1f);
+        bodyRt.offsetMin = new Vector2(16f, 26f);
+        bodyRt.offsetMax = new Vector2(-16f, -38f);
+        talkBody = bodyGo.GetComponent<Text>();
+        talkBody.font = font;
+        talkBody.fontSize = 19;
+        talkBody.alignment = TextAnchor.UpperLeft;
+        talkBody.color = new Color(0.95f, 0.97f, 1f);
+        talkBody.raycastTarget = false;
+        talkBody.horizontalOverflow = HorizontalWrapMode.Wrap;
+        talkBody.verticalOverflow = VerticalWrapMode.Overflow;
+
+        var hintGo = new GameObject("TalkHint", typeof(RectTransform), typeof(Text));
+        hintGo.transform.SetParent(talkPanel.transform, false);
+        var hintRt = hintGo.GetComponent<RectTransform>();
+        hintRt.anchorMin = new Vector2(1f, 0f);
+        hintRt.anchorMax = new Vector2(1f, 0f);
+        hintRt.pivot = new Vector2(1f, 0f);
+        hintRt.anchoredPosition = new Vector2(-16f, 6f);
+        hintRt.sizeDelta = new Vector2(360f, 24f);
+        var hint = hintGo.GetComponent<Text>();
+        hint.font = font;
+        hint.fontSize = 15;
+        hint.alignment = TextAnchor.MiddleRight;
+        hint.color = new Color(0.7f, 0.75f, 0.85f);
+        hint.text = "↑/空格 继续    Esc 关闭";
+        hint.raycastTarget = false;
+
+        talkPanel.SetActive(false);
+    }
+
+    private void BuildExitButton(Font font)
+    {
+        var go = new GameObject("ExitMapButton", typeof(RectTransform), typeof(Image), typeof(Button));
+        go.transform.SetParent(hudCanvas, false);
+        var rt = go.GetComponent<RectTransform>();
+        rt.anchorMin = rt.anchorMax = new Vector2(1f, 1f);
+        rt.pivot = new Vector2(1f, 1f);
+        rt.anchoredPosition = new Vector2(-14f, -10f);
+        rt.sizeDelta = new Vector2(120f, 40f);
+
+        var img = go.GetComponent<Image>();
+        img.color = new Color(0.12f, 0.14f, 0.18f, 0.92f);
+        var btn = go.GetComponent<Button>();
+        btn.targetGraphic = img;
+        btn.onClick.AddListener(() =>
+        {
+            if (onExitRequested != null) onExitRequested();
+        });
+
+        var textGo = new GameObject("Text", typeof(RectTransform), typeof(Text));
+        textGo.transform.SetParent(go.transform, false);
+        var tr = textGo.GetComponent<RectTransform>();
+        tr.anchorMin = Vector2.zero;
+        tr.anchorMax = Vector2.one;
+        tr.offsetMin = Vector2.zero;
+        tr.offsetMax = Vector2.zero;
+        var text = textGo.GetComponent<Text>();
+        text.font = font;
+        text.fontSize = 20;
+        text.alignment = TextAnchor.MiddleCenter;
+        text.color = Color.white;
+        text.text = "回桌宠";
+        text.raycastTarget = false;
+    }
+
+    // ------------------------------------------------------------------
+    // 出错时别只留一片黑：把原因写在屏幕中间
+    // ------------------------------------------------------------------    /// <summary>F9：把关键状态打到 Console，黑屏时靠它定位。</summary>
+    private void DumpDebugStatus()
+    {
+        var camInfo = cam != null
+            ? string.Format("cam=({0:F2},{1:F2},{2:F2}) ortho={3} size={4:F2} clear={5} enabled={6} mask={7}",
+                cam.transform.position.x, cam.transform.position.y, cam.transform.position.z,
+                cam.orthographic, cam.orthographicSize, cam.clearFlags, cam.enabled, cam.cullingMask)
+            : "cam=null";
+        Debug.Log(string.Format(
+            "[GameMap][F9] map={0} sprites={1} actors={2} player=({3:F0},{4:F0}) viewport={5}x{6} zoom={7:0.0}\n{8}",
+            mapId, view != null ? view.SpriteCount : -1,
+            view != null ? view.Actors.Count : -1,
+            walker != null ? walker.Position.x : 0f, walker != null ? walker.Position.y : 0f,
+            Screen.width, Screen.height, view != null ? view.Zoom : 0f, camInfo));
+    }
+
+    private Text fatalText;
+
+    private void ShowFatal(string message)
+    {
+        Debug.LogError("[GameMap] " + message.Replace("\n", " "));
+        if (hudCanvas == null) return;
+        if (fatalText == null)
+        {
+            var go = new GameObject("FatalError", typeof(RectTransform), typeof(Text));
+            go.transform.SetParent(hudCanvas, false);
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.sizeDelta = new Vector2(880f, 260f);
+            fatalText = go.GetComponent<Text>();
+            fatalText.font = LoadFont();
+            fatalText.fontSize = 22;
+            fatalText.alignment = TextAnchor.MiddleCenter;
+            fatalText.color = new Color(1f, 0.45f, 0.45f, 1f);
+            fatalText.raycastTarget = false;
+            fatalText.horizontalOverflow = HorizontalWrapMode.Wrap;
+            fatalText.verticalOverflow = VerticalWrapMode.Overflow;
+        }
+        fatalText.text = message;
+    }
+
+    // ------------------------------------------------------------------
+    // 换图
+    // ------------------------------------------------------------------
+    /// <summary>加载一张地图并把角色放到 portalName 指定的传送门（null = 出生点）。</summary>
+    public void LoadMap(int newMapId, string portalName)
+    {
+        LoadMap(newMapId, portalName, MapData.Load(newMapId), null);
+    }
+
+    private void LoadMap(int newMapId, string portalName, MapData data, Vector2? resume)
+    {
+        if (data == null)
+        {
+            ShowFatal("地图数据加载失败：Resources/MSC/Map/" + newMapId +
+                      "\n先跑 Assets/Editor/export_map.py 导出这张图");
+            return;
+        }
+
+        online?.Leave();
+        if (chatting) EndChat();
+        CloseShop();
+        var previous = view.Map;
+        mapId = newMapId;
+        CloseTalk();
+        view.Clear();
+        view.Build(data);
+
+        if (view.SpriteCount == 0)
+        {
+            ShowFatal("地图 " + newMapId + " 一个 Sprite 都没建出来\n" +
+                      "可能原因：Resources/MSC/Map/" + newMapId + "/ 下的 PNG 没导入完，\n" +
+                      "或者 ItemStats/贴图导入设置把图缩掉了（看 Console 的警告）");
+            return;
+        }
+
+        Vector2 spawn = resume ?? data.Data.spawn;
+        float spawnX = spawn.x;
+        float spawnY = spawn.y;
+        if (!string.IsNullOrEmpty(portalName))
+        {
+            var portal = view.FindPortal(portalName);
+            if (portal != null)
+            {
+                spawnX = portal.x;
+                spawnY = portal.y;
+            }
+        }
+
+        walker.Configure(view, dollRenderer, animator, stats);
+        walker.TeleportTo(spawnX, spawnY, resume.HasValue);
+        if (combat != null) combat.Configure(view, walker, animator, activeLook, stats);
+        if (skills != null) skills.Configure(view, walker, animator, effectPlayer, activeLook, stats, characterJob, characterLevel);
+        if (follow != null) follow.Snap();
+
+        // 换图后释放上一张图的 Sprite 缓存（贴图资源由 Resources 自己管）
+        if (previous != null && !ReferenceEquals(previous, data)) previous.Release();
+
+        Debug.Log(string.Format("[GameMap] {0} ({1}) back {2} / tile {3} / obj {4} / foothold {5} / portal {6} / life {7}",
+            data.Data.mapId, data.Data.info != null ? data.Data.info.mapMark : "",
+            data.Data.backs.Length, data.Data.tiles.Length, data.Data.objs.Length,
+            data.Data.footholds.Length, data.Data.portals.Length, data.Data.life.Length));
+    }
+
+    // ------------------------------------------------------------------
+    private void Update()
+    {
+        if (view == null || walker == null) return;
+
+        if (shop != null && shop.IsOpen)
+        {
+            shop.Tick();
+            return;
+        }
+        if (talkingNpc != null)
+        {
+            if (Input.GetKeyDown(KeyCode.Escape)) { CloseTalk(); return; }
+            if (Input.GetKeyDown(KeyCode.UpArrow) || Input.GetKeyDown(KeyCode.W) ||
+                Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.Return) ||
+                Input.GetKeyDown(KeyCode.KeypadEnter))
+                AdvanceTalk();
+            return;
+        }
+
+        if (online != null && online.InputTick())
+        {
+            if (!chatting)
+            {
+                chatting = true;
+                walker.SetInputBlocked(true);
+                walker.ConsumeNpcRequest();
+                walker.ConsumePortalRequest();
+            }
+            return;
+        }
+        if (chatting) EndChat();
+        if (Input.GetKeyDown(KeyCode.B)) { OpenShop(false); return; }
+        if (Input.GetKeyDown(KeyCode.Q)) view.SetZoom(view.Zoom - 0.1f);
+        if (Input.GetKeyDown(KeyCode.E)) view.SetZoom(view.Zoom + 0.1f);
+        if (Input.GetKeyDown(KeyCode.I) && bag != null) bag.Toggle();
+        if (Input.GetKeyDown(KeyCode.F9)) DumpDebugStatus();
+
+        // TransparentWindow 会把所有相机的背景刷成「透明黑」，地图模式下会看起来全黑，
+        // 这里每帧把不透明的背景色按回来（回桌宠后本组件不再 Update，透明照旧）。
+        if (cam != null && cam.backgroundColor.a < 0.98f)
+            cam.backgroundColor = new Color(0.10f, 0.12f, 0.16f, 1f);
+
+        // 视口按「高 540 地图像素」换算，窗口越大看到的范围越大，角色比例保持不变
+        float aspect = Screen.height > 0 ? Screen.width / (float)Screen.height : 16f / 9f;
+        if (follow != null)
+            follow.ViewportSize = new Vector2(ReferenceViewport.y * aspect, ReferenceViewport.y);
+
+        var portal = walker.ConsumePortalRequest();
+        if (GameMapView.IsUsablePortal(portal))
+        {
+            LoadMap(portal.tm, portal.tn);
+            return;
+        }
+
+        var npc = walker.ConsumeNpcRequest();
+        if (npc != null)
+        {
+            OpenTalk(npc);
+            return;
+        }
+
+        CollectDrops();
+        UpdateHud();
+    }
+
+    // ------------------------------------------------------------------
+    // 经验 / 金币
+    // ------------------------------------------------------------------
+    private Vector3 PlayerWorld()
+    {
+        return new Vector3(walker.Position.x / GameMapView.PixelsPerUnit,
+            -walker.Position.y / GameMapView.PixelsPerUnit, 0f);
+    }
+
+    private void CollectDrops()
+    {
+        if (stats == null) return;
+        var origin = PlayerWorld();
+        view.CollectMesos(origin, amount =>
+        {
+            stats.AddMesos(amount);
+            view.ShowText(origin + Vector3.up * 1.2f, "+" + amount + " 金币",
+                new Color(1f, 0.9f, 0.45f));
+        });
+        view.CollectItems(origin, drop =>
+        {
+            if (drop == null) return;
+            stats.AddItem(drop.ItemId, drop.ItemName);
+            string label = string.IsNullOrEmpty(drop.ItemName) ? "道具" : drop.ItemName;
+            view.ShowText(origin + Vector3.up * 1.5f, "拾取：" + label,
+                new Color(0.75f, 0.95f, 1f));
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // 装备
+    // ------------------------------------------------------------------
+    internal static int SlotOf(string catalogSlot)
+    {
+        if (string.IsNullOrEmpty(catalogSlot)) return -1;
+        switch (catalogSlot)
+        {
+            case "Weapon": return MapleCharacterRenderer.SlotWeapon;
+            case "Cap": return MapleCharacterRenderer.SlotCap;
+            case "Coat": return MapleCharacterRenderer.SlotCoat;
+            case "Longcoat": return MapleCharacterRenderer.SlotLongcoat;
+            case "Pants": return MapleCharacterRenderer.SlotPants;
+            case "Shoes": return MapleCharacterRenderer.SlotShoes;
+            case "Glove": return MapleCharacterRenderer.SlotGlove;
+            case "Shield": return MapleCharacterRenderer.SlotShield;
+            case "Cape": return MapleCharacterRenderer.SlotCape;
+            case "Ring": return MapleCharacterRenderer.SlotRing;
+            case "Accessory": return MapleCharacterRenderer.SlotAccessory;
+            default: return -1;
+        }
+    }
+
+    /// <summary>把背包里的一件装备换上：旧的回背包，数值/纸娃娃/技能动作全部重算。</summary>
+    private void EquipItem(int itemId)
+    {
+        if (activeLook == null || stats == null) return;
+        ItemCatalog.ItemInfo info;
+        if (!ItemCatalog.TryGet(itemId, out info) || info == null) return;
+        int slot = SlotOf(info.slot);
+        if (slot < 0) return;
+        if (!ItemCatalog.HasArt(itemId))
+        {
+            view.ShowText(PlayerWorld() + Vector3.up * 1.4f, "这件装备没有素材", new Color(1f, 0.6f, 0.6f));
+            return;
+        }
+        if (stats.CountOf(itemId) <= 0) return;
+        if (info.reqLevel > 0 && stats.level < info.reqLevel)
+        {
+            view.ShowText(PlayerWorld() + Vector3.up * 1.4f, "需要等级 " + info.reqLevel,
+                new Color(1f, 0.65f, 0.55f));
+            return;
+        }
+        if (activeLook.GetSlot(slot) == itemId) return;
+
+        int old = activeLook.GetSlot(slot);
+        activeLook.SetSlot(slot, itemId);
+        stats.RemoveItem(itemId);
+        if (old > 0)
+        {
+            string oldName = ItemCatalog.NameOf(old);
+            stats.AddItem(old, string.IsNullOrEmpty(oldName) ? old.ToString() : oldName);
+        }
+
+        stats.ApplyEquipment(activeLook);
+        if (animator != null) animator.Configure(activeLook);
+        if (combat != null) combat.Configure(view, walker, animator, activeLook, stats);
+        if (skills != null) skills.Configure(view, walker, animator, effectPlayer, activeLook, stats, characterJob, characterLevel);
+        if (bag != null) bag.Refresh();
+        view.ShowText(PlayerWorld() + Vector3.up * 1.4f, "装备：" + info.name, new Color(0.8f, 0.95f, 1f));
+    }
+
+    private void OnActorKilled(MapActor actor)    {
+        if (actor == null || stats == null) return;
+        int exp = actor.ExpReward;
+        if (exp <= 0) return;
+        int gained = stats.AddExp(exp);
+        if (gained > 0)
+        {
+            view.ShowText(PlayerWorld() + Vector3.up * 1.5f, "升级！Lv." + stats.level,
+                new Color(1f, 0.55f, 0.95f));
+        }
+        else
+        {
+            view.ShowText(actor.transform.position + Vector3.up * 1.0f, "+" + exp + " EXP",
+                new Color(0.6f, 1f, 0.6f));
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // NPC 对话
+    // ------------------------------------------------------------------
+    private void OpenTalk(MapActor npc)
+    {
+        string name;
+        IList<string> lines;
+        if (!NpcTalkBook.TryGet(npc.NpcId, out name, out lines))
+        {
+            name = npc.NpcId;
+            lines = null;
+        }
+
+        var list = new List<string>();
+        if (lines != null) foreach (var line in lines) list.Add(line);
+        if (list.Count == 0) list.Add("（……）");
+
+        talkingNpc = npc;
+        talkLines = list.ToArray();
+        talkIndex = 0;
+        talkName.text = name;
+        talkBody.text = talkLines[0];
+        talkPanel.SetActive(true);
+        walker.SetInputBlocked(true);
+        if (prompt != null) prompt.text = "";
+    }
+
+    private void AdvanceTalk()
+    {
+        talkIndex++;
+        if (talkIndex >= talkLines.Length) { CloseTalk(); return; }
+        talkBody.text = talkLines[talkIndex];
+    }
+
+    private void CloseTalk()
+    {
+        talkingNpc = null;
+        talkLines = null;
+        talkIndex = 0;
+        if (talkPanel != null) talkPanel.SetActive(false);
+        if (walker != null) walker.SetInputBlocked(false);
+    }
+
+    private void UpdateHud()
+    {
+        if (hud == null || view.Map == null) return;
+        var info = view.Map.Data.info;
+        string location = info != null ? info.mapMark : "";
+        hud.text = location + "  " + mapId + "   金币 " + stats.mesos + "   道具 " + stats.ItemTotal;
+        if (stats.BuffActive) hud.text += "   加速 " + stats.BuffRemaining.ToString("0") + "s";
+        if (!string.IsNullOrEmpty(stats.LastLevelUpMessage)) hud.text += "\n" + stats.LastLevelUpMessage;
+        else if (!string.IsNullOrEmpty(stats.LastItemName)) hud.text += "\n拾取：" + stats.LastItemName;
+
+        if (skillLine != null)
+        {
+            skillLine.text = SkillBarText();
+        }
+
+        if (prompt != null)
+        {
+            if (walker.Climbing)
+            {
+                prompt.text = "↑ ↓ 攀爬    方向键 + 空格 跳离";
+            }
+            else if (walker.OnGround)
+            {
+                var portal = view.FindPortalNear(walker.Position.x, walker.Position.y, walker.PortalRadius);
+                if (portal != null)
+                {
+                    prompt.text = "按 ↑ 进入 " + PortalLabel(portal);
+                }
+                else
+                {
+                    var npc = view.FindNpcNear(walker.Position.x, walker.Position.y, walker.NpcRadius);
+                    if (npc != null)
+                    {
+                        string npcName = NpcTalkBook.NameOf(npc.NpcId);
+                        prompt.text = "按 ↑ 和 " + (string.IsNullOrEmpty(npcName) ? "NPC" : npcName) + " 对话";
+                    }
+                    else
+                    {
+                        prompt.text = "";
+                    }
+                }
+            }
+            else
+            {
+                prompt.text = "";
+            }
+        }
+    }
+
+    private static string PortalLabel(MapPortalInfo portal)
+    {
+        if (!string.IsNullOrEmpty(portal.tn)) return portal.tn;
+        return "地图 " + portal.tm;
+    }
+
+    private string SkillBarText()
+    {
+        if (skills == null || skills.Bar.Count == 0) return "1~6 技能: （该职业没有可用技能）";
+        var sb = new System.Text.StringBuilder("1~6 技能: ");
+        for (int i = 0; i < skills.Bar.Count; i++)
+        {
+            var entry = skills.Bar[i];
+            if (i > 0) sb.Append("   ");
+            sb.Append(i + 1).Append('.').Append(entry.name);
+            if (entry.mpCon > 0) sb.Append('(').Append(entry.mpCon).Append("MP)");
+            float cd = skills.CooldownLeft(i);
+            if (cd > 0.01f) sb.Append(" ⏳").Append(cd.ToString("0.0"));
+        }
+        return sb.ToString();
+    }
+
+    // ------------------------------------------------------------------
+    private static Camera EnsureCamera()
+    {
+        var cam = Camera.main;
+        if (cam == null)
+        {
+            var go = new GameObject("Main Camera", typeof(Camera), typeof(AudioListener));
+            go.tag = "MainCamera";
+            cam = go.GetComponent<Camera>();
+        }
+        cam.clearFlags = CameraClearFlags.SolidColor;
+        cam.backgroundColor = new Color(0.06f, 0.07f, 0.09f, 1f);
+        cam.orthographic = true;
+        cam.transform.position = new Vector3(0f, 0f, -10f);
+        return cam;
+    }
+
+    private static void EnsureEventSystem()
+    {
+        if (FindFirstObjectByType<EventSystem>() != null) return;
+        var go = new GameObject("EventSystem");
+        go.AddComponent<EventSystem>();
+        go.AddComponent<StandaloneInputModule>();
+    }
+
+    private static Font LoadFont()
+    {
+        Font font = null;
+        try { font = Font.CreateDynamicFontFromOSFont(new[] { "Microsoft YaHei", "SimHei", "Arial" }, 16); } catch { }
+        if (font == null) font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        if (font == null) font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+        return font;
+    }
+}

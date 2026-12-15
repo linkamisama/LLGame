@@ -6,6 +6,7 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -29,7 +30,172 @@ struct FishEntry {
     std::uint16_t max_len_cm10 = 0;  // 历史最大体长
 };
 
-// 账号级档案：金币 + 背包实例 + 图鉴历史。以 uid 为主键，跨设备/重装都跟着账号走。
+// 账号角色：每个账号一个角色，包含名字、纸娃娃外观和基础属性。
+// 角色创建后由服务端保存，客户端重装/换设备登录仍然拿到同一份数据。
+struct CharacterInfo {
+    bool created = false;
+    std::string name;
+    bool female = false;
+
+    // 纸娃娃外观：对应 MakeCharInfo 的六个部位。
+    std::uint32_t face_id = 0;
+    std::uint32_t hair_id = 0;
+    std::uint32_t coat_id = 0;
+    std::uint32_t pants_id = 0;
+    std::uint32_t shoes_id = 0;
+    std::uint32_t weapon_id = 0;
+
+    // 基础属性：参考 MapleStory 新角色初始值（Lv.1 / HP50 / MP10 / 四维4）。
+    std::uint32_t level = 1;
+    std::uint64_t exp = 0;
+    std::int32_t hp = 50;
+    std::int32_t max_hp = 50;
+    std::int32_t mp = 10;
+    std::int32_t max_mp = 10;
+    std::int32_t str = 4;
+    std::int32_t dex = 4;
+    std::int32_t int_ = 4;
+    std::int32_t luk = 4;
+    std::int32_t ap = 0;
+    std::int32_t job = 0;
+    std::int32_t fame = 0;
+    // 0 是有效地图（蘑菇村），-1 表示还没有位置。
+    std::int32_t map_id = -1, map_x = 0, map_y = 0;
+};
+
+inline bool valid_character_name(const std::string& s) {
+    if (s.empty() || s.size() > 48) return false;
+    if (s.front() == ' ' || s.back() == ' ') return false;
+    for (char ch : s) {
+        const unsigned char c = static_cast<unsigned char>(ch);
+        if (c < 0x20 || c == '|' || c == ':' || c == '\n' ||
+            c == '\r' || c == '\t') {
+            return false;
+        }
+    }
+    return true;
+}
+
+inline std::vector<std::string> split_character_fields(const std::string& s,
+                                                      char sep) {
+    std::vector<std::string> parts;
+    std::string cur;
+    for (char ch : s) {
+        if (ch == sep) {
+            parts.push_back(cur);
+            cur.clear();
+        } else {
+            cur.push_back(ch);
+        }
+    }
+    parts.push_back(cur);
+    return parts;
+}
+
+inline bool parse_u64_text(const std::string& s, std::uint64_t& out) {
+    if (s.empty() || s.size() > 20) return false;
+    std::uint64_t v = 0;
+    for (char ch : s) {
+        if (ch < '0' || ch > '9') return false;
+        v = v * 10 + static_cast<std::uint64_t>(ch - '0');
+    }
+    out = v;
+    return true;
+}
+
+// 查询回包与磁盘档案共用。位置可选，保留旧档的 21 段格式。
+inline bool read_location(const std::vector<std::string>& fields, std::size_t offset,
+                          CharacterInfo& c) {
+    if (fields.size() != offset + 3) return false;
+    auto number = [](const std::string& s, int limit, std::int32_t& value) {
+        if (s.empty() || s.size() > 10) return false;
+        const bool negative = s.front() == '-';
+        std::uint64_t n = 0;
+        if (!parse_u64_text(s.substr(negative ? 1 : 0), n) ||
+            n > static_cast<std::uint64_t>(limit)) return false;
+        value = static_cast<std::int32_t>(n) * (negative ? -1 : 1);
+        return true;
+    };
+    std::int32_t map, x, y;
+    if (!number(fields[offset], 999999999, map) || map < 0 ||
+        !number(fields[offset + 1], 1000000, x) || !number(fields[offset + 2], 1000000, y))
+        return false;
+    c.map_id = map;
+    c.map_x = x;
+    c.map_y = y;
+    return true;
+}
+
+// name:female:face:hair:coat:pants:shoes:weapon:level:exp:hp:maxHp:mp:maxMp:str:dex:int:luk:ap:job:fame
+inline std::string encode_character(const CharacterInfo& c) {
+    if (!c.created) return "";
+    std::ostringstream oss;
+    oss << c.name << ':' << (c.female ? 1 : 0) << ':' << c.face_id << ':'
+        << c.hair_id << ':' << c.coat_id << ':' << c.pants_id << ':'
+        << c.shoes_id << ':' << c.weapon_id << ':' << c.level << ':' << c.exp
+        << ':' << c.hp << ':' << c.max_hp << ':' << c.mp << ':' << c.max_mp
+        << ':' << c.str << ':' << c.dex << ':' << c.int_ << ':' << c.luk
+        << ':' << c.ap << ':' << c.job << ':' << c.fame;
+    if (c.map_id >= 0) oss << ':' << c.map_id << ':' << c.map_x << ':' << c.map_y;
+    return oss.str();
+}
+
+inline bool decode_character(const std::string& text, CharacterInfo& out) {
+    out = CharacterInfo();
+    if (text.empty()) return true;
+
+    const auto f = split_character_fields(text, ':');
+    if (f.size() != 21 && f.size() != 24) return false;
+    if (!valid_character_name(f[0])) return false;
+
+    CharacterInfo c;
+    c.created = true;
+    c.name = f[0];
+    c.female = (f[1] == "1");
+    if (f.size() == 24) read_location(f, 21, c); // 坐标损坏时仍保留角色
+
+    auto read_u32 = [&](const std::string& s, std::uint32_t& dst) -> bool {
+        std::uint64_t v = 0;
+        if (!parse_u64_text(s, v) || v > 0xFFFFFFFFull) return false;
+        dst = static_cast<std::uint32_t>(v);
+        return true;
+    };
+    auto read_i32 = [&](const std::string& s, std::int32_t& dst) -> bool {
+        std::uint64_t v = 0;
+        if (!parse_u64_text(s, v) || v > 0x7FFFFFFFull) return false;
+        dst = static_cast<std::int32_t>(v);
+        return true;
+    };
+
+    if (!read_u32(f[2], c.face_id) || !read_u32(f[3], c.hair_id) ||
+        !read_u32(f[4], c.coat_id) || !read_u32(f[5], c.pants_id) ||
+        !read_u32(f[6], c.shoes_id) || !read_u32(f[7], c.weapon_id) ||
+        !read_u32(f[8], c.level) || !parse_u64_text(f[9], c.exp) ||
+        !read_i32(f[10], c.hp) || !read_i32(f[11], c.max_hp) ||
+        !read_i32(f[12], c.mp) || !read_i32(f[13], c.max_mp) ||
+        !read_i32(f[14], c.str) || !read_i32(f[15], c.dex) ||
+        !read_i32(f[16], c.int_) || !read_i32(f[17], c.luk) ||
+        !read_i32(f[18], c.ap) || !read_i32(f[19], c.job) ||
+        !read_i32(f[20], c.fame)) {
+        return false;
+    }
+
+    if (c.level < 1 || c.level > 200) return false;
+    if (c.exp > 1000000000000ull) return false;
+    if (c.max_hp < 1 || c.max_hp > 1000000) return false;
+    if (c.max_mp < 1 || c.max_mp > 1000000) return false;
+    if (c.hp < 0 || c.hp > c.max_hp) return false;
+    if (c.mp < 0 || c.mp > c.max_mp) return false;
+    if (c.str > 9999 || c.dex > 9999 || c.int_ > 9999 || c.luk > 9999) {
+        return false;
+    }
+    if (c.ap > 1000 || c.job > 100 || c.fame > 1000) return false;
+
+    out = c;
+    return true;
+}
+
+// 账号级档案：角色 + 金币 + 背包实例 + 图鉴历史。以 uid 为主键，跨设备/重装都跟着账号走。
 //
 // 为什么不放客户端：钓鱼的等待时间与抽鱼结果都由服务端裁决，若背包/金币
 // 存在本地，改文件即可无限刷。这里落在服务端文件的才是唯一真相。
@@ -39,6 +205,7 @@ struct Profile {
     std::uint32_t next_inst = 1;              // 下一个实例号
     std::vector<FishInstance> bag;            // 背包：鱼的实例
     std::map<std::uint32_t, FishEntry> dex;   // 图鉴：按鱼种的历史记录
+    CharacterInfo character;                  // 每个账号一个角色
 
     std::size_t total_caught() const {
         std::size_t n = 0;
@@ -54,9 +221,11 @@ struct Profile {
 };
 
 // 本地文件档案存储。文件格式（每行一个账号，字段用 | 分隔）：
-//   uid|coins|nextInst|dex|bag
+//   uid|coins|nextInst|dex|bag|character
 //   dex: fishId:count:firstTs:maxLen;...
 //   bag: inst:fishId:lenCm10:caughtTs;...
+//   character: name:female:face:hair:coat:pants:shoes:weapon:level:exp:hp:maxHp:mp:maxMp:str:dex:int:luk:ap:job:fame
+//              空字符串表示该账号还没有角色，客户端登录后会先进入创角界面。
 // 兼容旧档（uid|coins|fishId:count:firstTs;...）：读进来时按种类补出实例。
 // 每次写入都是全量重写（先写 .tmp 再替换），避免追加写产生重复行。
 // 单进程单线程事件循环使用，但仍加锁以便将来切多线程。
@@ -94,6 +263,11 @@ public:
                 // 旧格式：只有按种类的数量，没有实例与长度。
                 // 迁移成实例，长度取该星级的中间值，之后钓到的正常随机。
                 parse_legacy_dex(parts[2], p);
+            }
+
+            if (parts.size() >= 6) {
+                CharacterInfo ch;
+                if (decode_character(parts[5], ch)) p.character = ch;
             }
 
             // 修一下实例号：老档没有 nextInst，或者有实例号比它大
@@ -226,7 +400,7 @@ private:
         {
             std::ofstream out(tmp, std::ios::trunc);
             if (!out) return false;
-            out << "# uid|coins|nextInst|dex|bag\n";
+            out << "# uid|coins|nextInst|dex|bag|character\n";
             for (const auto& kv : profiles_) {
                 const Profile& p = kv.second;
                 out << p.uid << '|' << p.coins << '|' << p.next_inst << '|';
@@ -245,7 +419,7 @@ private:
                     out << f.inst << ':' << f.fish_id << ':' << f.len_cm10 << ':'
                         << f.caught_ts;
                 }
-                out << '\n';
+                out << '|' << encode_character(p.character) << '\n';
             }
             out.flush();
             if (!out) return false;

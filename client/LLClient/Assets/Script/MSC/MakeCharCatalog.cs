@@ -122,7 +122,8 @@ public class MakeCharCatalog
 
     public static int DefaultBodyId(bool female)
     {
-        return female ? 12000 : 2000;
+        // 00002000 是身体/手臂皮肤，00012000 是头部皮肤；男女共用。
+        return 2000;
     }
 }
 
@@ -152,8 +153,22 @@ internal static class MiniJson
                 case '{': return ParseObject();
                 case '[': return ParseArray();
                 case '"': return ParseString();
+                case 't': if (Match("true")) return true; break;
+                case 'f': if (Match("false")) return false; break;
+                case 'n': if (Match("null")) return null; break;
                 default: return ParseNumber();
             }
+            // 兜底：无法识别的字面量也必须推进指针，否则调用方会原地死循环（曾因 JSON 里出现 true 卡死编辑器）。
+            if (Peek != '\0') Next();
+            return null;
+        }
+
+        private bool Match(string word)
+        {
+            if (_i + word.Length > _s.Length) return false;
+            if (string.CompareOrdinal(_s, _i, word, 0, word.Length) != 0) return false;
+            _i += word.Length;
+            return true;
         }
 
         private Dictionary<string, object> ParseObject()
@@ -165,6 +180,7 @@ internal static class MiniJson
             while (true)
             {
                 SkipWs();
+                if (Peek == '\0') break; // 输入截断时不要原地死循环
                 string key = ParseString();
                 SkipWs();
                 Next(); // :
@@ -184,6 +200,8 @@ internal static class MiniJson
             if (Peek == ']') { Next(); return list; }
             while (true)
             {
+                SkipWs();
+                if (Peek == '\0') break; // 输入截断时不要原地死循环
                 list.Add(ParseValue());
                 SkipWs();
                 if (Peek == ']') { Next(); break; }

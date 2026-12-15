@@ -480,9 +480,16 @@ public static class LLGameUIBuilder
         if (client == null)
         {
             var go = new GameObject("GameClient");
-            client = go.AddComponent<GameClient>();
+            client = go.AddComponent<SampleSceneClient>();
         }
         client.uiPrefab = uiPrefab;
+        var serialized = new SerializedObject(client);
+        var root = serialized.FindProperty("uiRoot");
+        if (root.objectReferenceValue == null)
+        {
+            root.objectReferenceValue = PrefabUtility.InstantiatePrefab(uiPrefab, scene);
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+        }
         client.idleFrames = idleFrames;
         client.idleFps = 8f;
         EditorSceneManager.MarkSceneDirty(scene);

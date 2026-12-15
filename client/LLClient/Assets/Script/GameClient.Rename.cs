@@ -210,7 +210,7 @@ public partial class GameClient
         string name = renameInput != null ? renameInput.text.Trim() : "";
         if (!IsValidNickname(name))
         {
-            SetRenameStatus("昵称需 1-16 个字，不能用竖线或控制字符", false);
+            SetRenameStatus("昵称需 1-16 个字，不能用竖线、冒号或控制字符", false);
             return;
         }
         if (name == playerName)
@@ -264,15 +264,17 @@ public partial class GameClient
     {
         if (reason == null) return "改名失败，请稍后再试";
         if (reason.StartsWith("invalid nickname", StringComparison.Ordinal))
-            return "昵称需 1-16 个字，不能用竖线或控制字符";
+            return "昵称需 1-16 个字，不能用竖线、冒号或控制字符";
         if (reason == "guest account cannot rename")
             return "游客模式不能改名，请先注册账号";
         if (reason == "storage error")
             return "服务器保存失败，稍后再试";
         if (reason.StartsWith("too frequent", StringComparison.Ordinal))
             return "改得太频繁了，等几秒再试";
-        if (reason == "not logged in")
+        if (reason == "not_logged_in")
             return "登录状态已失效，请重新登录";
+        if (reason == "no_character")
+            return "该账号还没有角色，请先创角";
         return "改名失败：" + reason;
     }
 
@@ -293,7 +295,7 @@ public partial class GameClient
         for (int i = 0; i < s.Length; i++)
         {
             char c = s[i];
-            if (c == '|' || c == '\n' || c == '\r' || c == '\t') return false;
+            if (c == '|' || c == ':' || c == '\n' || c == '\r' || c == '\t') return false;
             if (char.IsControl(c)) return false;
         }
         return true;

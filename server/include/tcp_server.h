@@ -26,6 +26,7 @@ public:
 
     bool init();
     void run();
+    void on_tick(std::function<void()> tick) { tick_ = std::move(tick); }
 
     void on_close(CloseCallback cb) { on_close_ = std::move(cb); }
     const Limits& limits() const { return limits_; }
@@ -57,6 +58,7 @@ private:
     std::uint32_t next_id_ = 1;
 
     CloseCallback on_close_;
+    std::function<void()> tick_;
 };
 
 }  // namespace net

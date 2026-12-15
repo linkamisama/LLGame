@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Crop stand1 frame rects from MSC spritesheet .asset files into stand.json."""
 import json
+import os
 import struct
 from pathlib import Path
 
@@ -21,10 +22,12 @@ WZ_ROOT = Path(r"d:/LLClient/LLGame/Extracted/Assets/WzAssets/Json/Character")
 _VECTORS = {}
 
 WANT = {
-    "Body": ["stand1/0/body", "stand1/0/arm", "stand1/0/head", "back/head", "front/head"],
+    "Body": ["stand1/0/body", "stand1/0/arm", "stand1/0/head", "back/head", "front/head",
+             "stand1/0/hand", "stand1/0/lHand", "stand1/0/rHand", "stand1/0/armOverHair"],
     "Face": ["default/face"],
-    "Hair": ["stand1/0/hair", "default/hair"],
-    "Coat": ["stand1/0/mail", "stand1/0/mailArm"],
+    "Hair": ["stand1/0/hair", "default/hair", "stand1/0/backHair", "stand1/0/backHairBelowCap",
+             "stand1/0/hairOverHead", "stand1/0/hairShade"],
+    "Coat": ["stand1/0/mail", "stand1/0/mailArm", "stand1/0/mailArmOverHair"],
     "Pants": ["stand1/0/pants"],
     "Shoes": ["stand1/0/shoes"],
     "Weapon": ["stand1/0/weapon"],
@@ -167,7 +170,11 @@ def pieces_for(folder: str, item_id: int):
     frames = parse_asset(asset)
     pieces = []
     seen_roles = set()
-    for name in WANT[folder]:
+    wanted = WANT.get(folder)
+    if wanted is None:
+        # 未在 WANT 中登记的部位类型（帽子/披风/手套等）：取 stand1 与默认帧的全部部件。
+        wanted = [n for n in frames if n.startswith("stand1/0/") or n.startswith("default/")]
+    for name in wanted:
         role = name.split("/")[-1]
         if role in seen_roles:
             continue
@@ -178,18 +185,23 @@ def pieces_for(folder: str, item_id: int):
         _z, x, y, w, h, px, py = vals
         vectors = vector_book(folder, item_id)
         nx, ny = (0, 0)
+        ex, ey = (0, 0)
         if folder in ("Face", "Hair"):
             anchor = "brow"
             mx, my = vectors.get(name + "/map/brow", (0, 0))
-        elif folder == "Weapon":
+        elif folder in ("Cap", "Accessory"):
+            anchor = "brow"
+            mx, my = vectors.get(name + "/map/brow", vectors.get(name + "/map/navel", (0, 0)))
+        elif folder in ("Weapon", "Glove", "Shield", "Ring"):
             anchor = "hand"
             mx, my = vectors.get(name + "/map/hand", vectors.get(name + "/map/navel", (0, 0)))
         elif role == "head":
             anchor = "neck"
-            # 头部用 map/neck 对齐身体 neck，map/brow 对齐脸/发型。
+            # 头部用 map/neck 对齐身体 neck，map/brow 对齐脸/发型，map/ear 对齐耳饰。
             src = name if (name + "/map/neck") in vectors else "back/head"
             mx, my = vectors.get(src + "/map/neck", (0, 0))
             nx, ny = vectors.get(src + "/map/brow", (0, 0))
+            ex, ey = vectors.get(src + "/map/ear", (0, 0))
         else:
             anchor = "navel"
             mx, my = vectors.get(name + "/map/navel", (0, 0))
@@ -198,22 +210,24 @@ def pieces_for(folder: str, item_id: int):
                 nx, ny = vectors.get(name + "/map/neck", (0, 0))
             elif role == "arm":
                 nx, ny = vectors.get(name + "/map/hand", (0, 0))
-        pieces.append(
-            {
-                "role": role,
-                "anchor": anchor,
-                "x": round(x, 3),
-                "y": round(y, 3),
-                "w": round(w, 3),
-                "h": round(h, 3),
-                "px": round(px, 4),
-                "py": round(py, 4),
-                "mx": mx,
-                "my": my,
-                "nx": nx,
-                "ny": ny,
-            }
-        )
+        piece = {
+            "role": role,
+            "anchor": anchor,
+            "x": round(x, 3),
+            "y": round(y, 3),
+            "w": round(w, 3),
+            "h": round(h, 3),
+            "px": round(px, 4),
+            "py": round(py, 4),
+            "mx": mx,
+            "my": my,
+            "nx": nx,
+            "ny": ny,
+        }
+        if ex or ey:
+            piece["ex"] = ex
+            piece["ey"] = ey
+        pieces.append(piece)
     return pieces
 
 
@@ -235,6 +249,18 @@ def main():
                 parts = pieces_for(folder, int(item_id))
                 if parts:
                     book[key] = {"folder": folder, "pieces": parts}
+    # 追加非创建槽位的装备：MSC_EXTRA_ITEMS="Cap:1000000,Cape:1100001"
+    for chunk in os.environ.get("MSC_EXTRA_ITEMS", "").strip().split(","):
+        if ":" not in chunk:
+            continue
+        folder, _, iid = chunk.partition(":")
+        folder = folder.strip()
+        key = str(int(iid))
+        if key in book:
+            continue
+        parts = pieces_for(folder, int(iid))
+        if parts:
+            book[key] = {"folder": folder, "pieces": parts}
     OUT.write_text(json.dumps(book, ensure_ascii=False, indent=2), encoding="utf-8")
     print("items", len(book), "->", OUT)
 

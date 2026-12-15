@@ -8,6 +8,7 @@ add_executable(game_server
     src/main.cpp
     src/tcp_server.cpp
     src/game_logic.cpp
+    src/map_network.cpp
 )
 
 target_include_directories(game_server PRIVATE include)
