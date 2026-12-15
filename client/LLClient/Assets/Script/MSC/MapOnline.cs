@@ -319,6 +319,12 @@ internal sealed class MapOnline
             p.animator.Configure(look);
         }
         p.doll.SetFacing(f[5] != "1");
-        if (p.animator.currentAction != f[6]) p.animator.Play(f[6]);
+        string action = f[6];
+        if (p.animator.currentAction != action && CharacterActionBook.Instance.FrameCount(action) > 0)
+        {
+            bool loop = action == "stand1" || action == "stand2" || action == "walk1" || action == "walk2" ||
+                action == "ladder" || action == "rope" || action == "jump" || action == "prone" || action == "sit";
+            p.animator.Play(action, loop);
+        }
     }
 }

@@ -1,0 +1,4 @@
+interface:
+  display_name: "LLClient 一键提交"
+  short_description: "在本地打包 LLClient、推送 GitHub 分支并部署游戏服务器"
+  default_prompt: "使用 $llclient-submit 为 LLClient 执行一键提交。"

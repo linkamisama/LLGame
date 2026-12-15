@@ -91,6 +91,8 @@ public class PlayerWalker : MonoBehaviour
 
     private float animLockUntil;
     private bool animLocked;
+    private PlayerSkills skillPlayer;
+    private bool Casting => skillPlayer != null && skillPlayer.Casting;
     private bool inputBlocked;
     /// <summary>下跳时要穿过的平台（只忽略这一条，不是所有 foothold）。</summary>
     private int dropIgnoreId;
@@ -105,7 +107,7 @@ public class PlayerWalker : MonoBehaviour
     public bool OnGround => onGround;
     public bool Climbing => climbing;
     public bool FacingRight => facingRight;
-    public bool ActionLocked => animLocked && Time.time < animLockUntil;
+    public bool ActionLocked => Casting || (animLocked && Time.time < animLockUntil);
     public bool InputBlocked => inputBlocked;
     public MapPortalInfo PendingPortal => pendingPortal;
     public MapActor PendingNpc => pendingNpc;
@@ -117,7 +119,7 @@ public class PlayerWalker : MonoBehaviour
     public void SetInputBlocked(bool blocked)
     {
         inputBlocked = blocked;
-        if (blocked && animator != null && !climbing)
+        if (blocked && animator != null && !climbing && !ActionLocked)
         {
             animLocked = false;
             playingAction = null;
@@ -138,6 +140,7 @@ public class PlayerWalker : MonoBehaviour
         view = mapView;
         characterRenderer = renderer;
         animator = characterAnimator;
+        skillPlayer = GetComponent<PlayerSkills>();
         stats = playerStats;
         // 进图先把朝向应用一次（原图朝左，默认朝右要镜像）
         lastFacing = facingRight;
@@ -158,6 +161,7 @@ public class PlayerWalker : MonoBehaviour
         position = new Vector2(wzX, wzY);
         grabAfter = 0;
         animLocked = false;
+        playingAction = null;
         if (animator != null) animator.playing = true;
         climbing = false;
         currentLadder = null;
@@ -194,9 +198,10 @@ public class PlayerWalker : MonoBehaviour
         }
         if (animLocked)
         {
-            if (Time.time >= animLockUntil)
+            if (!ActionLocked)
             {
                 animLocked = false;
+                if (animator != null) animator.playRate = 1f;
                 playingAction = null;   // 解锁后让下一次 Play 重新接管
             }
             else

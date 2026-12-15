@@ -20,24 +20,19 @@ public class MapleCharacterRenderer : MonoBehaviour
     [SerializeField] private Image faceImage;
 
     // 官服纸娃娃层级：从底到顶。涵盖创建角色 6 槽位之外的装备部位。
-    // 说明：WZ 的 info/z 在当前素材格式中无法读取（z 恒为 0），此顺序是按
-    // MapleStory 惯例整理的约定顺序，同 rank 时保持 Apply 中的绘制顺序。
+    // 动作帧的 z 层决定遮挡，挂点仍按部件的原始 role 解算。
     private static readonly string[] DrawOrder =
     {
-        "backHair", "backHairBelowCap",
-        "cape",
-        "shield",
-        "body", "shoes", "pants", "mail", "mailArm",
-        "weapon",
-        "arm", "glove",
-        "hand", "lHand", "rHand", "lWrist", "rWrist", "lGlove", "rGlove",
-        "gloveOverBody", "gloveOverHand",
-        "head", "face", "hair",
-        "hairShade", "hairOverHead",
-        "cap",
-        "accessory",
-        "ring",
-        "armOverHair", "mailArmOverHair", "gloveArmOverHair", "gloveOverHead"
+        "backHair", "backHairBelowCap", "cape", "shield",
+        "backWeapon", "weaponBelowBody", "body", "backBody", "shoes", "pants",
+        "mail", "mailChest", "backMailChest", "weaponOverBody", "handBelowWeapon",
+        "weaponBelowArm", "weapon", "arm", "armBelowHead", "armBelowHeadOverMailChest",
+        "mailArm", "mailArmBelowHead", "mailArmBelowHeadOverMailChest", "weaponOverArm", "glove",
+        "hand", "lHand", "rHand", "lWrist", "rWrist", "lGlove", "rGlove", "weaponOverHand",
+        "gloveOverBody", "gloveOverHand", "weaponOverGlove", "backWeaponOverGlove",
+        "head", "backHead", "face", "hair", "hairShade", "hairOverHead", "cap", "accessory", "ring",
+        "armOverHairBelowWeapon", "mailArmOverHairBelowWeapon", "armOverHair", "handOverHair",
+        "mailArmOverHair", "gloveArmOverHair", "gloveOverHead", "weaponArmOverHair"
     };
 
     // 纸娃娃槽位编号：0-5 与创建角色界面一致（历史编号，勿改），6+ 为装备槽。
@@ -107,6 +102,14 @@ public class MapleCharacterRenderer : MonoBehaviour
         ClearPieces();
         var standBook = StandFrameBook.Instance;
         var actionBook = CharacterActionBook.Instance;
+        // 双手武器、长柄和弩有独立的待机/走路帧，整套纸娃娃一起切换。
+        if ((action == "stand1" || action == "walk1") && look.weaponId > 0)
+        {
+            string alternate = action == "stand1" ? "stand2" : "walk2";
+            if (actionBook.Get(look.weaponId, action, 0) == null &&
+                actionBook.Get(look.weaponId, alternate, 0) != null) action = alternate;
+        }
+        bool transformed = actionBook.Pose(action, frame, out var offset, out var rotation, out var scale);
         // 技能动作（alert2/brandish1/...）先解析到真正带图的 base 动作。
         string baseAction;
         int baseFrame;
@@ -217,8 +220,25 @@ public class MapleCharacterRenderer : MonoBehaviour
         Vector2 ear = hasHead
             ? new Vector2(neck.x - headNeck.x + headEar.x, neck.y - headNeck.y + headEar.y)
             : neck;
+        bool turned = pending.Exists(p => p.piece.layer == "backHead" || p.piece.layer == "backBody");
         for (int i = 0; i < pending.Count; i++)
+        {
+            if (turned && pending[i].piece.role == "face") continue;
             CreatePiece(pending[i], neck, hand, brow, ear, handValid, origin);
+        }
+        // 以脚底为原点变换整套纸娃娃。地图碰撞、头顶标签和施法特效不参与。
+        if (transformed)
+        {
+            Vector2 TransformPoint(Vector2 p) => offset + (Vector2)(rotation * Vector3.Scale(scale, p));
+            foreach (Transform child in transform)
+            {
+                if (!(child is RectTransform part) || !part.name.StartsWith("Piece_")) continue;
+                part.anchoredPosition = TransformPoint(part.anchoredPosition);
+                part.localRotation = rotation;
+                part.localScale = scale;
+            }
+            if (HasHand) HandOffset = TransformPoint(HandOffset);
+        }
         SortPieces();
         ApplyFacing();
     }
@@ -295,6 +315,7 @@ public class MapleCharacterRenderer : MonoBehaviour
         if (entry == null) entry = actionBook.Get(itemId, action, 0);
         // 全部装备是按需加载的，某些动作没图：退回这件装备自己的站立帧，别整件消失。
         if (entry == null) entry = actionBook.Get(itemId, "stand1", 0);
+        if (entry == null) entry = actionBook.Get(itemId, "stand2", 0);
         // 少数装备（部分现金武器/鞋）没有 stand1 帧，用 walk1 兜底，至少能看见。
         if (entry == null) entry = actionBook.Get(itemId, "walk1", 0);
         if (entry == null) entry = standBook.Get(itemId);
@@ -321,7 +342,7 @@ public class MapleCharacterRenderer : MonoBehaviour
         for (int i = 0; i < entry.pieces.Count; i++)
         {
             var piece = entry.pieces[i];
-            string role = null;
+            string role = System.Array.IndexOf(DrawOrder, piece.layer) >= 0 ? piece.layer : null;
             // 时装图集常用 default 作层名，按部位归层，避免帽子遮住面饰。
             if (entry.folder == "Cap") role = "cap";
             if (entry.folder == "Accessory" && piece.role == "default") role = "accessory";
@@ -494,7 +515,7 @@ public class MapleCharacterRenderer : MonoBehaviour
 
 public class StandPiece
 {
-    public string role;
+    public string role, layer;
     public string anchor;
     public float x, y, w, h, px, py, mx, my, nx, ny;
     // 头部专用：ear 锚点向量（旧数据缺省为 0）。
@@ -623,7 +644,7 @@ public class CharacterActionBook
     {
         public string action;
         public int frame;
-        public int delayMs;
+        public int delayMs, dx, dy, rotate, flip;
     }
 
     public static CharacterActionBook Instance
@@ -682,7 +703,32 @@ public class CharacterActionBook
         return _frameCounts.TryGetValue(action ?? "", out count) ? count : 0;
     }
 
-    /// <summary>把技能动作名解析成真正带图的 base 动作 + 帧号。</summary>
+    /// <summary>解析动作相对脚底的位移、旋转和镜像。</summary>
+    public bool Pose(string action, int frame, out Vector2 offset, out Quaternion rotation, out Vector3 scale)
+    {
+        offset = Vector2.zero;
+        rotation = Quaternion.identity;
+        scale = Vector3.one;
+        if (!_aliases.TryGetValue(action ?? "", out var frames) || frames.Length == 0) return false;
+        var f = frames[Mathf.Clamp(frame, 0, frames.Length - 1)];
+        offset = new Vector2(f.dx, -f.dy);
+        rotation = Quaternion.Euler(0, 0, -f.rotate);
+        if (f.flip != 0) scale.x = -1;
+        return f.dx != 0 || f.dy != 0 || f.rotate != 0 || f.flip != 0;
+    }
+
+    public int StrikeFrame(string action)
+    {
+        int count = FrameCount(action);
+        if (count < 2) return 0;
+        if (!_aliases.TryGetValue(action, out var seq))
+            return action == "swingOF" ? count - 1 : count / 2;
+        // 负延时为起手，0 为过渡姿势。没有标记的动作取中间的发力帧。
+        int i = 0;
+        while (i < count && seq[i].delayMs <= 0) i++;
+        return i > 0 && i < count && seq[i - 1].delayMs < 0 ? i : count / 2;
+    }
+
     public bool TryResolve(string action, int frame, out string baseAction, out int baseFrame)
     {
         baseAction = action;
@@ -703,9 +749,7 @@ public class CharacterActionBook
         {
             int index = Mathf.Clamp(frame, 0, alias.Length - 1);
             float ms = alias[index].delayMs;
-            // 原版负 delay 是对攻速的修正量；展示器没有完整攻速公式，按绝对值近似。
-            if (ms == 0f) return FallbackDelayMs * 0.001f;
-            return Mathf.Clamp(Mathf.Abs(ms), 30f, MaxAliasDelayMs) * 0.001f;
+            return Mathf.Max(MinDelaySeconds, Mathf.Abs(ms) * 0.001f);
         }
         float[] delays;
         if (!_delays.TryGetValue(action ?? "", out delays) || delays == null || delays.Length == 0)
@@ -717,7 +761,7 @@ public class CharacterActionBook
 
     private const float FallbackDelayMs = 160f;
     private const float MinDelaySeconds = 0.01f;
-    private const float MaxAliasDelayMs = 1000f;
+
 
     private static string Key(int itemId, string action, int frame)
     {
@@ -774,6 +818,8 @@ public class CharacterActionBook
             var item = itemKv.Value as Dictionary<string, object>;
             if (item == null) continue;
             book.ParseItem(itemId, item);
+            // 内联物品已含完整动作和挂点。缺少某个姿势时不能再用旧的单件表覆盖。
+            book._itemLoadTried.Add(itemId);
         }
         return book;
     }
@@ -801,6 +847,7 @@ public class CharacterActionBook
                     if (pieceRaw == null) continue;
                     entry.pieces.Add(new StandPiece
                     {
+                        layer = pieceRaw.ContainsKey("layer") ? pieceRaw["layer"] as string : null,
                         role = pieceRaw.ContainsKey("role") ? pieceRaw["role"] as string : "",
                         anchor = pieceRaw.ContainsKey("anchor") ? pieceRaw["anchor"] as string : "navel",
                         x = Num(pieceRaw, "x"),
@@ -851,7 +898,9 @@ public class CharacterActionBook
                 {
                     action = fr.ContainsKey("action") ? fr["action"] as string : null,
                     frame = Int(fr, "frame"),
-                    delayMs = Int(fr, "delay")
+                    delayMs = Int(fr, "delay"),
+                    dx = Int(fr, "dx"), dy = Int(fr, "dy"),
+                    rotate = Int(fr, "rotate"), flip = Int(fr, "flip")
                 };
             }
             _aliases[kv.Key] = frames;

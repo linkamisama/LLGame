@@ -23,6 +23,7 @@ import os
 import sys
 from collections import defaultdict
 from pathlib import Path
+from export_map import WzJson
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import export_stand_frames as base  # noqa: E402
@@ -48,7 +49,7 @@ ROLES = {
     "Coat": {"mail", "mailArm", "mailArmOverHair"},
     "Pants": {"pants"},
     "Shoes": {"shoes"},
-    "Weapon": {"weapon"},
+    "Weapon": {"weapon", "weaponOverArm", "weaponOverBody", "weaponArmOverHair", "weaponOverGlove"},
 }
 
 SKIP_ACTIONS = {"info", "default", "backDefault", "back", "front"}
@@ -108,7 +109,8 @@ def frame_keys(folder: str, item_id: int):
     )
     if not asset.is_file():
         return {}, {}
-    frames = base.parse_asset(asset)
+    from export_all_items import wearable_frames
+    frames = wearable_frames(asset)
     by_action = defaultdict(set)
     default = {}
     for name in frames:
@@ -124,11 +126,8 @@ def frame_keys(folder: str, item_id: int):
 
 
 def make_piece(folder: str, item_id: int, name: str, vals):
-    # 小件装饰的原点可在图块外很远，不能按常规身体图层的 pivot 范围过滤。
-    if folder in ("Cap", "Accessory", "Glove"):
-        if not vals or min(vals[1:3]) < 0 or min(vals[3:5]) < 1:
-            return None
-    elif not base.sane(vals):
+    # 攻击帧、指虎等的原点经常超出图块边界。合法性只取决于裁剪矩形。
+    if not vals or min(vals[1:3]) < 0 or min(vals[3:5]) < 1:
         return None
     _z, x, y, w, h, px, py = vals
     vectors = base.vector_book(folder, item_id)
@@ -176,6 +175,10 @@ def make_piece(folder: str, item_id: int, name: str, vals):
         "nx": nx,
         "ny": ny,
     }
+    if name.endswith("/body") and name + "/map/hand" in vectors:
+        piece["hx"], piece["hy"] = vectors[name + "/map/hand"]
+    if folder == "Weapon" and name + "/map/navel" in vectors and name + "/map/hand" not in vectors:
+        piece["anchor"] = "navel"
     if ex or ey:
         piece["ex"] = ex
         piece["ey"] = ey
@@ -263,6 +266,34 @@ def delay_for(action: str):
     return 160
 
 
+def resolve_attachments(folder, item_id, raw):
+    """同图、同原点的引用可复用挂点，保留明确写为 (0,0) 的向量。"""
+    root = base.WZ_ROOT if folder == "Body" else base.WZ_ROOT / folder
+    path = root / f"{item_id:08d}.wzjson"
+    if not path.exists():
+        return {}
+    props = {p: v for p, _, v in WzJson(path).nodes()}
+    maps = defaultdict(dict)
+    for key, value in props.items():
+        if "/map/" in key and isinstance(value, tuple):
+            name, anchor = key.rsplit("/map/", 1)
+            maps[name][anchor] = tuple(map(int, value))
+    donors = {}
+    for name, frame in raw.items():
+        if name in maps:
+            donors.setdefault((frame, name.split("/")[-1]), name)
+    vectors = base.vector_book(folder, item_id)
+    layers = {}
+    for name, frame in raw.items():
+        source = name if name in maps else donors.get((frame, name.split("/")[-1]), name)
+        for anchor, value in maps.get(source, {}).items():
+            vectors[name + "/map/" + anchor] = value
+        layer = props.get(name + "/z") or props.get(source + "/z")
+        if isinstance(layer, str):
+            layers[name] = layer
+    return layers
+
+
 def main():
     global INFO, OUT
     parser = argparse.ArgumentParser(description="导出 LLGame 纸娃娃全部动作")
@@ -280,7 +311,27 @@ def main():
     OUT = client / "Assets/Resources/MSC/Character/actions.json"
 
     items = load_item_ids()
+    # 保留职业试穿和技能预览使用的代表装备。
+    if OUT.exists():
+        for key, value in json.loads(OUT.read_text(encoding="utf-8-sig"))["items"].items():
+            items.setdefault(int(key), value["folder"])
     items.update(extra_items())
+    body = {n: v for n, _, v in WzJson(base.WZ_ROOT / "00002000.wzjson").nodes()}
+    alias_path = OUT.with_name("action_aliases.json")
+    alias_book = json.loads(alias_path.read_text(encoding="utf-8-sig")) if alias_path.exists() else {"aliases": {}}
+    aliases = {}
+    for path, value in body.items():
+        parts = path.split("/")
+        if len(parts) != 3 or parts[2] != "action" or not parts[1].isdigit() or not value:
+            continue
+        action, index = parts[:2]
+        prefix = action + "/" + index + "/"
+        dx, dy = body.get(prefix + "move") or (0, 0)
+        frame = dict(action=value, frame=body.get(prefix+"frame", 0), delay=body.get(prefix+"delay", 0),
+                     dx=int(dx), dy=int(dy), rotate=body.get(prefix+"rotate", 0), flip=body.get(prefix+"flip", 0))
+        aliases.setdefault(action, {})[int(index)] = frame
+    alias_book["aliases"].update({a: [seq[k] for k in sorted(seq)] for a,seq in aliases.items()})
+    alias_path.write_text(json.dumps(alias_book, ensure_ascii=False, separators=(",",":")), encoding="utf8")
 
     # 用男性身体 2000 的动作帧作为主时间轴；女性 12000 缺的动作保留，
     # 渲染时回退到 stand1，不会报错。
@@ -294,7 +345,7 @@ def main():
         keys = sorted(set(keys), key=sort_frame_key)
         action_meta[action] = {
             "frames": len(keys),
-            "delays": [delay_for(action)] * len(keys),
+            "delays": [abs(body.get(f"{action}/{key}/delay") or delay_for(action)) for key in keys],
             "keys": keys,
         }
 
@@ -309,7 +360,9 @@ def main():
         if not asset.is_file():
             continue
 
-        raw = base.parse_asset(asset)
+        from export_all_items import wearable_frames
+        raw = wearable_frames(asset)
+        layers = resolve_attachments(folder, item_id, raw)
         default_pieces = {}
         if folder == "Face":
             vals = raw.get("default/face")
@@ -335,6 +388,8 @@ def main():
                 continue
             piece = make_piece(folder, item_id, name, vals)
             if piece:
+                if name in layers:
+                    piece["layer"] = layers[name]
                 by_action[action][frame][role] = piece
 
         item_actions = {}
@@ -361,7 +416,6 @@ def main():
                 if not pieces and action != "stand1" and "stand1" in by_action:
                     pieces = by_action["stand1"].get("0", {})
                 frames.append(list(pieces.values()) if pieces else [])
-            repair_missing_anchors(frames)
             if any(frames):
                 item_actions[action] = frames
 

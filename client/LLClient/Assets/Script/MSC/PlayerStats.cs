@@ -309,8 +309,25 @@ public class PlayerStats : MonoBehaviour
         return inventory.TryGetValue(itemId, out have) ? have : 0;
     }
 
+    private float recoveryStart, recoveryDuration;
+    private int recoveryTotal, recovered;
+
+    public void RecoverOverTime(int amount, int seconds)
+    {
+        recoveryStart = Time.time;
+        recoveryDuration = seconds;
+        recoveryTotal = amount;
+        recovered = 0;
+    }
+
     private void Update()
     {
+        if (recoveryTotal > recovered && recoveryDuration > 0)
+        {
+            int due = Mathf.FloorToInt(recoveryTotal * Mathf.Clamp01((Time.time - recoveryStart) / recoveryDuration));
+            if (hp > 0) hp = Mathf.Min(maxHp, hp + due - recovered);
+            recovered = due;
+        }
         // 慢速回蓝：每 2 秒 1 点（原版站街也会回，不然技能放两次就空了）
         if (mp < maxMp)
         {

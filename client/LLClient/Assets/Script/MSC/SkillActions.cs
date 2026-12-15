@@ -75,6 +75,62 @@ public static class SkillActions
         return null;
     }
 
+    // 同一套时序用于地图战斗和面板试放。命中由动画帧推进，低帧率跨帧也只触发一次。
+    public static System.Collections.IEnumerator Perform(MapSkillBook.Entry skill, int weapon, int characterLevel,
+        MapleCharacterAnimator animator, SkillEffectPlayer fx, System.Action<int, int> onStrike)
+    {
+        string[] choices = ActionsForSkill(skill.id);
+        if (choices == null || choices.Length == 0)
+            choices = new[] { Fallback(skill, weapon) };
+
+        bool combo = choices.Length > 1 && fx.HitStageCount(skill.id) == choices.Length
+            && skill.attackCount >= choices.Length;
+        int type = weapon / 10000;
+        int variant = choices.Length > 1 && (type >= 140 && type <= 144) ? 1 : 0;
+        int stages = combo ? choices.Length : 1;
+        int hits = Mathf.Clamp(skill.attackCount, 1, 20);
+        for (int i = 0; i < stages; i++)
+        {
+            int index = combo ? i : variant;
+            string action = choices[index];
+            var book = CharacterActionBook.Instance;
+            if (book.FrameCount(action) <= 0) action = Fallback(skill, weapon);
+            animator.playRate = skill.Offensive && skill.magic == 0 ? AttackRate(weapon) : 1f;
+            animator.Play(action, false);
+            fx.CastLayer(skill, characterLevel, index, animator.playRate);
+            int strike = book.StrikeFrame(action);
+            while (animator.playing && animator.currentAction == action && animator.Frame < strike)
+                yield return null;
+            if (animator.currentAction != action) yield break;
+            int lines = hits / stages + (i < hits % stages ? 1 : 0);
+            onStrike(combo ? i : 0, lines);
+            while (animator.playing && animator.currentAction == action) yield return null;
+            if (animator.currentAction != action) yield break;
+        }
+        animator.playRate = 1f;
+    }
+
+    public static float AttackRate(int weapon)
+    {
+        if (!ItemCatalog.TryGet(weapon, out var item) || item.attackSpeed <= 0) return 1f;
+        return 16f / (10f + Mathf.Clamp(item.attackSpeed, 2, 9));
+    }
+
+    private static string Fallback(MapSkillBook.Entry skill, int weapon)
+    {
+        if (!skill.Offensive) return skill.restore > 0 ? "heal" : "alert2";
+        if (skill.magic != 0 || skill.job / 100 == 2) return "magic1";
+        if (skill.id % 10000 == 1000 && skill.ball != 0) return "swingOF";
+        switch (weapon / 10000)
+        {
+            case 145: return "shoot1";
+            case 146: return "shoot2";
+            case 147: return "swingOF";
+            case 149: return "shootF";
+            default: return DefaultAttackAction(weapon);
+        }
+    }
+
     private static void EnsureLoaded()
     {
         if (loaded) return;

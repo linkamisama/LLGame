@@ -114,6 +114,7 @@ public class MapActor : MonoBehaviour
     public int MobLevel { get; private set; }
     private int contactDamage;
     private float contactWidth, contactHeight;
+    public Vector3 HitCenter => sr != null && sr.sprite != null ? sr.bounds.center : transform.position + Vector3.up * 0.3f;
     public Vector3 DamagePosition => new Vector3(transform.position.x,
         sr != null && sr.sprite != null ? sr.bounds.max.y + 0.09f : transform.position.y + 0.6f, transform.position.z);
 

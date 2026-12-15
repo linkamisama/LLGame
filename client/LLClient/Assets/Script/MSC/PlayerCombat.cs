@@ -33,6 +33,8 @@ public class PlayerCombat : MonoBehaviour
     public void Configure(GameMapView mapView, PlayerWalker playerWalker,
         MapleCharacterAnimator characterAnimator, MapleCharacterLook characterLook, PlayerStats playerStats)
     {
+        StopAllCoroutines();
+        attacking = false;
         view = mapView;
         walker = playerWalker;
         animator = characterAnimator;
@@ -62,19 +64,27 @@ public class PlayerCombat : MonoBehaviour
         if (secondaryAction != null && useSecondary) action = secondaryAction;
         useSecondary = !useSecondary;
 
-        float duration = ActionDuration(action);
+        animator.playRate = SkillActions.AttackRate(look != null ? look.weaponId : 0);
         attacking = true;
-        walker.LockAction(duration);
+        walker.LockAction(ActionDuration(action) / animator.playRate);
         animator.Play(action, false);
-        StartCoroutine(SwingRoutine(duration));
+        StartCoroutine(SwingRoutine(action));
     }
 
-    private IEnumerator SwingRoutine(float duration)
+    private IEnumerator SwingRoutine(string action)
     {
-        // 出招 35% 的时候判定命中（原版挥到身前那一下）
-        yield return new WaitForSeconds(duration * 0.35f);
-        HitOnce();
-        yield return new WaitForSeconds(duration * 0.65f + Cooldown);
+        int hitFrame = CharacterActionBook.Instance.StrikeFrame(action);
+        while (animator.playing && animator.currentAction == action && animator.Frame < hitFrame)
+            yield return null;
+        if (animator.currentAction == action) HitOnce();
+        while (animator.playing && animator.currentAction == action) yield return null;
+        yield return new WaitForSeconds(Cooldown);
+        attacking = false;
+    }
+
+    private void OnDisable()
+    {
+        StopAllCoroutines();
         attacking = false;
     }
 
@@ -107,6 +117,6 @@ public class PlayerCombat : MonoBehaviour
         if (count <= 0) return 0.3f;
         float total = 0f;
         for (int i = 0; i < count; i++) total += book.Delay(action, i);
-        return Mathf.Clamp(total, 0.12f, 1.2f);
+        return total;
     }
 }

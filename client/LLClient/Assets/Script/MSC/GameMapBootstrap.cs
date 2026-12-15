@@ -70,7 +70,7 @@ public class GameMapBootstrap : MonoBehaviour
     private Text hud;
     private MapVitals vitals;
     private Text prompt;
-    private Text skillLine;
+    private MapSkillUI skillUI;
 
     private GameObject talkPanel;
     private Text talkName;
@@ -102,6 +102,7 @@ public class GameMapBootstrap : MonoBehaviour
         online?.Tick(activeLook);
         walker.CheckOfflineContact();
         vitals?.Refresh(stats);
+        skillUI?.Refresh();
     }
 
     private void EndChat()
@@ -143,8 +144,7 @@ public class GameMapBootstrap : MonoBehaviour
         }
         if (combat != null && activeLook != null)
             combat.Configure(view, walker, animator, activeLook, stats);
-        if (skills != null && activeLook != null)
-            skills.Configure(view, walker, animator, effectPlayer, activeLook, stats, characterJob, characterLevel);
+        ConfigureSkills();
     }
 
     private void Build()
@@ -242,6 +242,19 @@ public class GameMapBootstrap : MonoBehaviour
         return look;
     }
 
+    private void ConfigureSkills()
+    {
+        if (skills == null || activeLook == null) return;
+        skills.Configure(view, walker, animator, effectPlayer, activeLook, stats, characterJob, client?.MapName ?? "offline");
+    }
+
+    private void ToggleSkills()
+    {
+        if (talkingNpc != null || chatting || (shop != null && shop.IsOpen)) return;
+        bag?.Close();
+        skillUI?.Toggle();
+    }
+
     private void BuildHud(Font font)
     {
         var canvasGo = new GameObject("MapCanvas", typeof(RectTransform), typeof(Canvas),
@@ -290,21 +303,7 @@ public class GameMapBootstrap : MonoBehaviour
         prompt.color = new Color(1f, 0.95f, 0.55f, 0.95f);
         prompt.raycastTarget = false;
 
-        var skillGo = new GameObject("SkillBar", typeof(RectTransform), typeof(Text));
-        skillGo.transform.SetParent(hudCanvas, false);
-        var skillRt = skillGo.GetComponent<RectTransform>();
-        skillRt.anchorMin = new Vector2(0f, 0f);
-        skillRt.anchorMax = new Vector2(1f, 0f);
-        skillRt.pivot = new Vector2(0.5f, 0f);
-        skillRt.anchoredPosition = new Vector2(0f, 12f);
-        skillRt.sizeDelta = new Vector2(-28f, 34f);
-        skillLine = skillGo.GetComponent<Text>();
-        skillLine.font = font;
-        skillLine.fontSize = 17;
-        skillLine.alignment = TextAnchor.MiddleCenter;
-        skillLine.color = new Color(0.85f, 0.95f, 1f, 0.95f);
-        skillLine.raycastTarget = false;
-        skillLine.horizontalOverflow = HorizontalWrapMode.Overflow;
+        skillUI = new MapSkillUI(hudCanvas, font, skills, effectPlayer, ToggleSkills);
 
         if (client != null) online = new MapOnline(client, view, walker, animator, hudCanvas, font, cam);
         if (showExitButton) BuildExitButton(font);
@@ -328,6 +327,7 @@ public class GameMapBootstrap : MonoBehaviour
             return;
         }
         online?.Leave();
+        skillUI?.Close();
         bag.Close();
         walker.ConsumeNpcRequest();
         walker.ConsumePortalRequest();
@@ -343,6 +343,7 @@ public class GameMapBootstrap : MonoBehaviour
 
     private void OnDisable()
     {
+        skillUI?.Close();
         online?.Leave();
         if (chatting) EndChat();
         CloseShop();
@@ -544,7 +545,8 @@ public class GameMapBootstrap : MonoBehaviour
         walker.Configure(view, dollRenderer, animator, stats);
         walker.TeleportTo(spawnX, spawnY, resume.HasValue);
         if (combat != null) combat.Configure(view, walker, animator, activeLook, stats);
-        if (skills != null) skills.Configure(view, walker, animator, effectPlayer, activeLook, stats, characterJob, characterLevel);
+        skillUI?.Close();
+        ConfigureSkills();
         if (follow != null) follow.Snap();
 
         // 换图后释放上一张图的 Sprite 缓存（贴图资源由 Resources 自己管）
@@ -591,7 +593,13 @@ public class GameMapBootstrap : MonoBehaviour
         if (Input.GetKeyDown(KeyCode.B)) { OpenShop(false); return; }
         if (Input.GetKeyDown(KeyCode.Q)) view.SetZoom(view.Zoom - 0.1f);
         if (Input.GetKeyDown(KeyCode.E)) view.SetZoom(view.Zoom + 0.1f);
-        if (Input.GetKeyDown(KeyCode.I) && bag != null) bag.Toggle();
+        if (Input.GetKeyDown(KeyCode.K)) ToggleSkills();
+        if (Input.GetKeyDown(KeyCode.Escape)) skillUI?.Close();
+        if (Input.GetKeyDown(KeyCode.I) && bag != null)
+        {
+            skillUI?.Close();
+            bag.Toggle();
+        }
         if (Input.GetKeyDown(KeyCode.F9)) DumpDebugStatus();
 
         // TransparentWindow 会把所有相机的背景刷成「透明黑」，地图模式下会看起来全黑，
@@ -708,7 +716,7 @@ public class GameMapBootstrap : MonoBehaviour
         stats.ApplyEquipment(activeLook);
         if (animator != null) animator.Configure(activeLook);
         if (combat != null) combat.Configure(view, walker, animator, activeLook, stats);
-        if (skills != null) skills.Configure(view, walker, animator, effectPlayer, activeLook, stats, characterJob, characterLevel);
+        ConfigureSkills();
         if (bag != null) bag.Refresh();
         view.ShowText(PlayerWorld() + Vector3.up * 1.4f, "装备：" + info.name, new Color(0.8f, 0.95f, 1f));
     }
@@ -747,6 +755,7 @@ public class GameMapBootstrap : MonoBehaviour
         if (lines != null) foreach (var line in lines) list.Add(line);
         if (list.Count == 0) list.Add("（……）");
 
+        skillUI?.Close();
         talkingNpc = npc;
         talkLines = list.ToArray();
         talkIndex = 0;
@@ -782,11 +791,6 @@ public class GameMapBootstrap : MonoBehaviour
         if (stats.BuffActive) hud.text += "   加速 " + stats.BuffRemaining.ToString("0") + "s";
         if (!string.IsNullOrEmpty(stats.LastLevelUpMessage)) hud.text += "\n" + stats.LastLevelUpMessage;
         else if (!string.IsNullOrEmpty(stats.LastItemName)) hud.text += "\n拾取：" + stats.LastItemName;
-
-        if (skillLine != null)
-        {
-            skillLine.text = SkillBarText();
-        }
 
         if (prompt != null)
         {
@@ -828,23 +832,6 @@ public class GameMapBootstrap : MonoBehaviour
         return "地图 " + portal.tm;
     }
 
-    private string SkillBarText()
-    {
-        if (skills == null || skills.Bar.Count == 0) return "1~6 技能: （该职业没有可用技能）";
-        var sb = new System.Text.StringBuilder("1~6 技能: ");
-        for (int i = 0; i < skills.Bar.Count; i++)
-        {
-            var entry = skills.Bar[i];
-            if (i > 0) sb.Append("   ");
-            sb.Append(i + 1).Append('.').Append(entry.name);
-            if (entry.mpCon > 0) sb.Append('(').Append(entry.mpCon).Append("MP)");
-            float cd = skills.CooldownLeft(i);
-            if (cd > 0.01f) sb.Append(" ⏳").Append(cd.ToString("0.0"));
-        }
-        return sb.ToString();
-    }
-
-    // ------------------------------------------------------------------
     private static Camera EnsureCamera()
     {
         var cam = Camera.main;

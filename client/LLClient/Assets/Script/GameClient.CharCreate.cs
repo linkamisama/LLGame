@@ -717,7 +717,8 @@ public class CharacterStats
         if (ap < 0) ap = 0;
         if (job < 0) job = 0;
         if (ap > 1000) ap = 1000;
-        if (job > 100) job = 100;
+        // 保留服务器返回的转职编号，技能树按完整职业编号查找。
+        if (job > 100 && !MapSkillBook.IsPlayerJob(job)) job = 0;
         if (fame < 0) fame = 0;
         if (fame > 1000) fame = 1000;
     }

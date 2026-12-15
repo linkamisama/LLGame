@@ -80,29 +80,31 @@ def read_skill_numbers(wzroot, wanted):
             if common_max:
                 max_level = max(max_level, common_max)
 
-            def pick(name):
-                if max_level:
-                    v = as_int(fields.get(f"level/{max_level}/{name}"))
-                    if v is not None:
-                        return v
-                return as_int(fields.get(f"common/{name}"))
-
-            # 物理技能用 damage，魔法技能用 mad（魔法攻击力%），少数是 fixdamage（固定伤害）
-            damage = pick("damage")
-            if damage is None:
-                damage = pick("mad")
-            out[sid] = {
-                "level": max_level,
-                "mpCon": pick("mpCon") or 0,
-                "damage": damage or 0,
-                "cooltimeMs": pick("cooltime") or 0,
-                "mobCount": pick("mobCount") or 1,
-                "attackCount": pick("attackCount") or 1,
-                # 加速/加跳类 buff：speed/jump 是百分比加成，time 是持续时间（秒）
-                "speed": pick("speed") or 0,
-                "jump": pick("jump") or 0,
-                "time": pick("time") or 0,
-            }
+            def rank(level):
+                def pick(name):
+                    v = as_int(fields.get(f"level/{level}/{name}"))
+                    return v if v is not None else as_int(fields.get(f"common/{name}"))
+                damage = pick("damage")
+                if damage is None:
+                    damage = pick("mad")
+                return {
+                    "level": level,
+                    "mpCon": pick("mpCon") or 0,
+                    "damage": damage or 0,
+                    "cooltimeMs": (pick("cooltime") or 0) * 1000,
+                    "fixedDamage": pick("fixdamage") or 0,
+                    "restore": (pick("y") or 0) if int(sid) % 10000 == 1001 and int(sid) // 10000 in (0,1000,2000,2001) else 0,
+                    "magic": int(pick("mad") is not None),
+                    "box": [int(v) for key in ("lt","rb") for v in (fields.get(f"level/{level}/{key}") or ())],
+                    "mobCount": pick("mobCount") or 1,
+                    "attackCount": pick("attackCount") or 1,
+                    "speed": pick("speed") or 0,
+                    "jump": pick("jump") or 0,
+                    "time": pick("time") or 0,
+                }
+            out[sid] = rank(max_level)
+            if len(set(levels)) > 1 and int(sid) % 10000 >= 1000:
+                out[sid]["ranks"] = [rank(n) for n in sorted(set(levels)) if 0 < n <= max_level]
     return out
 
 
@@ -139,6 +141,8 @@ def main():
             "name": names.get(int(sid), ""),
             "frames": len(frames),
             "fx": count_fx([fr.get("path", "") for fr in frames]),
+            "ball": int(any("ball/" in fr["path"] for fr in frames)),
+            "hit": int(any("hit/" in fr["path"] for fr in frames)),
         })
 
     # 技能数值：Skill.wz 的节点名是 7 位（0001000），8 位的原样
@@ -146,6 +150,7 @@ def main():
     numbers = read_skill_numbers(Path(args.llgame) / "Extracted/Assets/WzAssets/Json/Skill", wanted)
     for s in skills:
         n = numbers.get(wz_skill_id(s["id"])) or {}
+        s.update(n)
         s["level"] = n.get("level", 0)
         s["mpCon"] = n.get("mpCon", 0)
         s["damage"] = n.get("damage", 0)

@@ -373,8 +373,153 @@ public class SkillEffectPlayer : MonoBehaviour
         return tex;
     }
 
+    // 地图中一次施法、在途弹丸和多目标命中可以同时存在。
+    private readonly List<RawImage> layers = new List<RawImage>();
+
+    public void SetIcon(RawImage icon, int skillId)
+    {
+        var frame = skillId == 0 ? null : LoadFrames(skillId).Find(f => f.path == "icon");
+        icon.enabled = frame != null && SetRegion(icon, frame);
+        icon.raycastTarget = false;
+    }
+
+    private bool SetRegion(RawImage image, Frame f)
+    {
+        Texture2D tex = GetTexture(f.page);
+        if (tex == null || f.w <= 0 || f.h <= 0) return false;
+        image.texture = tex;
+        image.uvRect = new Rect(f.x / tex.width, f.y / tex.height, f.w / tex.width, f.h / tex.height);
+        return true;
+    }
+
+    private List<Frame> Track(MapSkillBook.Entry skill, int characterLevel, string category, int index)
+    {
+        // 先匹配动作分组，再就近选不超过当前角色/技能等级的帧组。
+        var frames = new List<Frame>();
+        int best = -1;
+        string selected = null;
+        foreach (var f in LoadFrames(skill.id))
+        {
+            if (f.group == null || CategoryOf(f.group.Split('/')[0]) != category) continue;
+            int score = f.group == category + "/" + index ? 30000 :
+                f.group == category ? 20000 : f.group == category + index ? 10000 : 0;
+            if (f.path.StartsWith("CharLevel/") || f.path.StartsWith("level/"))
+            {
+                int limit = f.path.StartsWith("CharLevel/") ? characterLevel : skill.level;
+                if (!int.TryParse(f.path.Split('/')[1], out int n) || n > limit) continue;
+                score += n + 1;
+            }
+            if (score > best)
+            {
+                best = score;
+                selected = f.group;
+                frames.Clear();
+            }
+            if (score == best && selected == f.group) frames.Add(f);
+        }
+        frames.Sort((a, b) => FrameNumber(a.path).CompareTo(FrameNumber(b.path)));
+        return frames;
+    }
+
+    private static int FrameNumber(string path)
+    {
+        int.TryParse(path.Substring(path.LastIndexOf('/') + 1), out int n);
+        return n;
+    }
+
+    public void CastLayer(MapSkillBook.Entry skill, int characterLevel, int variant, float rate)
+    {
+        var frames = Track(skill, characterLevel, "effect", variant);
+        if (frames.Count > 0) StartCoroutine(Animate(frames, null, 0, rate));
+    }
+
+    // 目标提供世界坐标，角色移动、转身和目标移动均不改变弹丸的发射点。
+    public void Strike(MapSkillBook.Entry skill, int characterLevel, int stage,
+        System.Func<Vector3?> targetCenter, System.Action onImpact)
+    {
+        var ball = Track(skill, characterLevel, "ball", 0);
+        if (ball.Count == 0) { Impact(); return; }
+        Vector3 from = transform.TransformPoint(BallAnchor());
+        Vector3 to = targetCenter?.Invoke() ?? transform.TransformPoint(BallAnchor() + Vector2.left * 270);
+        float distance = transform.InverseTransformVector(to - from).magnitude;
+        float duration = Mathf.Clamp(distance / Mathf.Max(flightSpeed, 1), flightMinSeconds, flightMaxSeconds);
+        Vector3? Position(float t)
+        {
+            if (targetCenter != null)
+            {
+                Vector3? current = targetCenter();
+                if (!current.HasValue) return null;
+                to = current.Value;
+            }
+            return Vector3.Lerp(from, to, t);
+        }
+        StartCoroutine(Animate(ball, Position, duration, 1f, Impact));
+
+        void Impact()
+        {
+            Vector3? point = targetCenter?.Invoke();
+            if (!point.HasValue) return;
+            var hit = Track(skill, characterLevel, "hit", stage);
+            if (hit.Count > 0) StartCoroutine(Animate(hit, _ => targetCenter() ?? point, 0, 1f));
+            onImpact?.Invoke();
+        }
+    }
+
+    private System.Collections.IEnumerator Animate(List<Frame> frames, System.Func<float, Vector3?> position,
+        float duration, float rate, System.Action finished = null)
+    {
+        var image = new GameObject("SkillEffectFrame", typeof(RectTransform), typeof(RawImage)).GetComponent<RawImage>();
+        layers.Add(image);
+        image.raycastTarget = false;
+        var rt = image.rectTransform;
+        rt.SetParent(transform, false);
+        float initialSign = Mathf.Sign(transform.localScale.x);
+        float elapsed = 0, next = 0;
+        int cursor = 0;
+        bool cancelled = false;
+        while (duration <= 0 || elapsed < duration)
+        {
+            while (elapsed >= next)
+            {
+                if (cursor == frames.Count)
+                {
+                    if (duration <= 0) break;
+                    cursor = 0;
+                }
+                Frame f = frames[cursor++];
+                image.enabled = SetRegion(image, f);
+                rt.pivot = new Vector2(f.px, f.py);
+                rt.sizeDelta = new Vector2(f.w, f.h);
+                next += Mathf.Max(0.01f, f.delay / rate);
+            }
+            if (elapsed >= next && duration <= 0) break;
+            if (position != null)
+            {
+                var point = position(duration > 0 ? elapsed / duration : 0);
+                if (!point.HasValue) { cancelled = true; break; }
+                rt.position = point.Value;
+            }
+            rt.localScale = new Vector3(initialSign * Mathf.Sign(transform.localScale.x), 1, 1);
+            rt.SetAsLastSibling();
+            yield return null;
+            elapsed += Time.deltaTime;
+        }
+        layers.Remove(image);
+        image.gameObject.SetActive(false);
+        Destroy(image.gameObject);
+        if (!cancelled) finished?.Invoke();
+    }
+
     public void Stop()
     {
+        StopAllCoroutines();
+        foreach (var layer in layers)
+        {
+            if (layer == null) continue;
+            layer.gameObject.SetActive(false);
+            Destroy(layer.gameObject);
+        }
+        layers.Clear();
         _phase = Phase.Idle;
         if (_current != null)
         {

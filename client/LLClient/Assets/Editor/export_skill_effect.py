@@ -28,7 +28,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import export_stand_frames as base  # noqa: E402
+
 
 # ---------------------------------------------------------------------------
 # WZJS 读取：只需要 node_names / 字符串池 / 向量池 / 整数池
@@ -132,6 +132,7 @@ def skill_frame_ok(vals) -> bool:
 
 
 def main():
+    from export_all_items import wearable_frames
     parser = argparse.ArgumentParser(description="导出技能特效帧")
     parser.add_argument("--llgame", default=r"d:/LLClient/LLGame")
     parser.add_argument("--client", default=r"d:/LLClient/client/LLClient")
@@ -168,9 +169,14 @@ def main():
         if not asset.is_file():
             print(f"skip job {job}: {asset.name} 不存在")
             continue
-        rects = base.parse_asset(asset)
+        rects = wearable_frames(asset)
         pages = sorted(sheet_root.glob(f"{job:03d}_*.png"))
-        page_sizes = {p.name: png_size(p) for p in pages}
+        # 部分原始导出文件损坏，客户端已有从相同 bundle 补提取的完整页。
+        # 不用缺失/损坏的来源覆盖已经修复的图集。
+        page_sizes = {}
+        for p in pages:
+            cached = out_root / p.name
+            page_sizes[p.name] = png_size(cached if cached.exists() else p)
         delays, origins = read_wz_props(wz_for_job(wzroot, job))
 
         by_skill = {}
@@ -187,9 +193,11 @@ def main():
             entries = []
             used_pages = set()
             for name, vals in sorted(frames, key=lambda kv: natural_key(kv[0])):
-                if not skill_frame_ok(vals):
-                    continue
                 _z, x, y, w, h, px, py = vals
+                # 战斗特效包含跨屏帧、图块外的原点和共用图块，按真实页边界校验。
+                combat = any(token.startswith(("effect", "ball", "hit")) for token in name.split("/")[2:])
+                if not combat and not skill_frame_ok(vals):
+                    continue
 
                 # 页索引从 float 位模式解出；越界时回退到矩形适配猜测。
                 idx = page_index(_z)
@@ -203,6 +211,9 @@ def main():
                     if page is None and pages:
                         page = pages[0].name
                 if page is None:
+                    continue
+                pw, ph = page_sizes[page]
+                if min(x, y) < 0 or min(w, h) < 1 or x+w > pw or y+h > ph:
                     continue
                 used_pages.add(page)
 
@@ -229,12 +240,14 @@ def main():
             for page in sorted(used_pages):
                 src = sheet_root / page
                 dst = out_root / page
-                if page not in pages_written and (not dst.exists() or dst.stat().st_size != src.stat().st_size):
+                if page not in pages_written and not dst.exists():
                     dst.write_bytes(src.read_bytes())
                 pages_written.add(page)
             data = {"skillId": skill, "job": job, "defaultDelayMs": 60, "frames": entries}
-            (out_root / f"{skill}.json").write_text(
-                json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+            dest = out_root / f"{skill}.json"
+            encoded = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+            if not dest.exists() or dest.read_text(encoding="utf-8-sig") != encoded:
+                dest.write_text(encoded, encoding="utf-8")
             total += 1
     print(f"导出技能数: {total}, 图集页: {len(pages_written)}")
 

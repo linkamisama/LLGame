@@ -467,7 +467,7 @@ void GameLogic::handle_save_char(Session& session, const std::string& body) {
         hp < 0 || hp > max_hp || mp < 0 || mp > max_mp ||
         str < 0 || str > 9999 || dex < 0 || dex > 9999 ||
         int_ < 0 || int_ > 9999 || luk < 0 || luk > 9999 ||
-        ap < 0 || ap > 1000 || job < 0 || job > 100) {
+        ap < 0 || ap > 1000 || !valid_saved_job(job)) {
         server_.send_to(session.id(), S2C_SAVE_CHAR_RESP, "ERR|out_of_range");
         return;
     }
@@ -475,6 +475,12 @@ void GameLogic::handle_save_char(Session& session, const std::string& body) {
     Profile prof;
     if (!profiles_.get(uid, prof) || !prof.character.created) {
         server_.send_to(session.id(), S2C_SAVE_CHAR_RESP, "ERR|no_character");
+        return;
+    }
+
+    // 允许保存已有高阶职业，普通存档请求不能用来转职或覆盖高阶职业。
+    if ((job > 100 || prof.character.job > 100) && job != prof.character.job) {
+        server_.send_to(session.id(), S2C_SAVE_CHAR_RESP, "ERR|job_mismatch");
         return;
     }
 

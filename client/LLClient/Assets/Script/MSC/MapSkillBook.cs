@@ -5,35 +5,50 @@ using UnityEngine;
 /// <summary>
 /// 技能索引（Resources/MSC/SkillIndex.json，由 Assets/Editor/export_skill_index.py 生成）。
 /// 地图里按角色职业出一排技能，键 1..6 释放。
-/// 只包含「已经导出过特效」的技能，所以点了一定有东西放。
+/// 被动、特殊技能保留说明，技能栏只分配有可用特效的主动技能。
 /// </summary>
 public static class MapSkillBook
 {
     [Serializable]
-    public class Entry
+    public class Rank
     {
-        public int id;
-        public int job;
+        public int level, mpCon, damage, fixedDamage, restore, magic;
+        public int cooltimeMs, mobCount, attackCount, speed, jump, time;
+        public int[] box;
+    }
+
+    [Serializable]
+    public class Entry : Rank
+    {
+        public int id, job, frames, fx, ball, hit;
         public string name;
-        public int frames;
-        /// <summary>能播的特效帧数（0 = 只有图标，按了看不到东西，技能栏里跳过）。</summary>
-        public int fx;
-        /// <summary>技能满级等级</summary>
-        public int level;
-        /// <summary>耗蓝</summary>
-        public int mpCon;
-        /// <summary>伤害百分比（0 = 没有伤害，按普攻算）</summary>
-        public int damage;
-        /// <summary>冷却（毫秒）</summary>
-        public int cooltimeMs;
-        public int mobCount;
-        public int attackCount;
-        /// <summary>buff：速度加成（%）</summary>
-        public int speed;
-        /// <summary>buff：跳跃力加成（%）</summary>
-        public int jump;
-        /// <summary>buff 持续时间（秒）；0 = 被动技能，不吃临时 buff</summary>
-        public int time;
+        public Rank[] ranks;
+        public bool Active => fx > 0 && id % 10000 >= 1000;
+        public bool Offensive => fixedDamage > 0 || damage > 0 || ball != 0 || hit != 0;
+        public bool CanPreview => Active || SkillActions.ActionsForSkill(id)?.Length > 0;
+
+        // 同一技能的不同施放等级共享基础信息，不修改公共索引和冷却键。
+        public Entry AtLevel(int wanted)
+        {
+            if (wanted == level || ranks == null) return this;
+            var r = Array.Find(ranks, x => x.level == wanted);
+            if (r == null) return this;
+            var copy = (Entry)MemberwiseClone();
+            copy.level = r.level;
+            copy.mpCon = r.mpCon;
+            copy.damage = r.damage;
+            copy.fixedDamage = r.fixedDamage;
+            copy.restore = r.restore;
+            copy.magic = r.magic;
+            copy.cooltimeMs = r.cooltimeMs;
+            copy.mobCount = r.mobCount;
+            copy.attackCount = r.attackCount;
+            copy.speed = r.speed;
+            copy.jump = r.jump;
+            copy.time = r.time;
+            copy.box = r.box;
+            return copy;
+        }
     }
 
     [Serializable]
@@ -65,20 +80,19 @@ public static class MapSkillBook
     /// 取出该职业可用的技能：先本职业，再按 111 → 110 → 100 → 0 往上补，
     /// 补够 count 个为止（新手 job=0 就只有基础技能）。
     /// </summary>
-    public static List<Entry> ForJob(int job, int count)
+    public static List<Entry> ForJob(int job, int count, bool includePassive = false)
     {
         EnsureLoaded();
         var result = new List<Entry>();
         var seen = new HashSet<int>();
         int current = job;
-        int guard = 0;
-        while (current >= 0 && guard++ < 8)
+        while (current >= 0)
         {
             for (int i = 0; i < all.Count && result.Count < count; i++)
             {
                 var e = all[i];
                 if (e.job != current) continue;
-                if (e.fx <= 0) continue;          // 只有图标的技能不放技能栏
+                if (!includePassive && !e.Active) continue;
                 if (seen.Add(e.id)) result.Add(e);
             }
             if (result.Count >= count) break;
@@ -91,8 +105,21 @@ public static class MapSkillBook
     public static int ParentJob(int job)
     {
         if (job <= 0) return -1;
-        if (job % 10 != 0) return job - (job % 10);
+        if (job == 2200) return 2001;
+        if (job == 2001 || job % 1000 == 0) return -1;
+        if (job % 10 != 0) return job - 1;
         if ((job / 10) % 10 != 0) return job - (job % 100);
-        return 0;
+        return job / 1000 * 1000;
+    }
+
+    public static bool IsPlayerJob(int job)
+    {
+        EnsureLoaded();
+        return job >= 0 && job <= 2218 && job != 800 && job != 900 && all.Exists(e => e.job == job);
+    }
+
+    public static IEnumerable<Entry> Entries
+    {
+        get { EnsureLoaded(); return all; }
     }
 }
