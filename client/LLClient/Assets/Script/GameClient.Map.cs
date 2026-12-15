@@ -162,6 +162,32 @@ public partial class GameClient
         Send(Cmd.C2S_SAVE_CHAR, body);
     }
 
+    /// <summary>地图里的 GM 操作改了等级/职业后，同步回登录时的当前角色快照。</summary>
+    internal void SyncMapProgress()
+    {
+        if (mapMode == null || mapMode.Stats == null) return;
+        var stats = mapMode.Stats;
+        currentJob = stats.job;
+        currentLevel = stats.level;
+        currentStats.level = stats.level;
+        currentStats.exp = stats.exp;
+        currentStats.hp = stats.hp;
+        currentStats.maxHp = stats.maxHp;
+        currentStats.mp = stats.mp;
+        currentStats.maxMp = stats.maxMp;
+        currentStats.str = stats.str;
+        currentStats.dex = stats.dex;
+        currentStats.intStat = stats.intStat;
+        currentStats.luk = stats.luk;
+        currentStats.ap = stats.ap;
+        currentStats.job = stats.job;
+        currentStats.EnsureValid();
+        RefreshMapStats();
+        mapMode.characterJob = currentJob;
+        mapMode.characterLevel = currentLevel;
+        mapMode.initialStats = mapStats;
+    }
+
     private void OnSaveCharResponse(string body)
     {
         if (!string.IsNullOrEmpty(body) && body.StartsWith("ERR|", System.StringComparison.Ordinal))

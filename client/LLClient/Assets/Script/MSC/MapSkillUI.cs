@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 using Entry = MapSkillBook.Entry;
 using static MapCashShop;
@@ -12,13 +13,20 @@ internal sealed class MapSkillUI
     private readonly PlayerSkills skills;
     private readonly SkillEffectPlayer fx;
     private readonly Font font;
+    private readonly RectTransform canvas;
     private readonly RectTransform window, book, detail, jobs;
+    private readonly RectTransform[] slots = new RectTransform[6];
+    private readonly Image[] slotFills = new Image[6];
     private readonly RawImage[] icons = new RawImage[6], shade = new RawImage[6];
     private readonly Text[] seconds = new Text[6];
     private readonly Texture2D[] masks = new Texture2D[16];
     private readonly int[] ids = new int[6];
     private readonly List<Entry> list = new List<Entry>();
     private Entry selected;
+    private Entry dragging;
+    private RectTransform dragGhost;
+    private RawImage dragIcon;
+    private int hoverSlot = -1;
     private int page;
     private bool mine;
     private MapleCharacterAnimator preview;
@@ -30,12 +38,15 @@ internal sealed class MapSkillUI
     private static readonly Color Blue = new Color32(38, 121, 171, 255);
     private static readonly Color Paper = new Color32(238, 246, 250, 255);
     private static readonly Color Gold = new Color32(255, 211, 92, 255);
+    private static readonly Color SlotColor = new Color32(65, 101, 131, 255);
+    private static readonly Color SlotHover = new Color32(87, 151, 108, 255);
 
     public MapSkillUI(RectTransform hud, Font uiFont, PlayerSkills player, SkillEffectPlayer effects, Action toggle)
     {
         skills = player;
         fx = effects;
         font = uiFont;
+        canvas = hud;
         var bar = Box(hud, "SkillBar", -368, -62, 356, 52, new Color32(19, 44, 68, 232));
         bar.anchorMin = bar.anchorMax = Vector2.right;
         var open = Art(bar, "SkillButton", 5, 5, 81, 25);
@@ -45,7 +56,9 @@ internal sealed class MapSkillUI
         for (int i = 0; i < 6; i++)
         {
             int slot = i;
-            var tile = Box(bar, "Slot", 90 + 44*i, 4, 42, 44, new Color32(65, 101, 131, 255));
+            var tile = Box(bar, "Slot", 90 + 44*i, 4, 42, 44, SlotColor);
+            slots[i] = tile;
+            slotFills[i] = tile.GetComponent<Image>();
             Click(tile.GetComponent<Image>(), () => skills.TryCast(skills.Bar[slot]));
             icons[i] = Icon(tile, 5, 4, 0);
             shade[i] = Icon(tile, 5, 4, 0);
@@ -53,8 +66,9 @@ internal sealed class MapSkillUI
             Label(tile, (i + 1).ToString(), 0, 28, 14, 16, 12, Gold).gameObject.AddComponent<Outline>();
         }
 
-        window = Rect(hud, "Skills", -286, 224, 572, 405);
-        window.anchorMin = window.anchorMax = Vector2.one * 0.5f;
+        window = Rect(hud, "Skills", 0, 0, 572, 405);
+        window.anchorMin = window.anchorMax = window.pivot = Vector2.one * 0.5f;
+        window.anchoredPosition = Vector2.zero;
         book = Art(window, "SkillBook", 0, 0, 175, 289).rectTransform;
         book.localScale = Vector3.one * 1.4f;
         detail = Box(window, "Description", 251, 0, 321, 405, Ink);
@@ -69,6 +83,12 @@ internal sealed class MapSkillUI
                 () => Browse(id), 12);
             index++;
         }
+        dragGhost = Box(canvas, "SkillDragGhost", 0, 0, 44, 44, new Color(0.08f, 0.18f, 0.28f, 0.92f));
+        dragGhost.anchorMin = dragGhost.anchorMax = dragGhost.pivot = Vector2.one * 0.5f;
+        dragGhost.GetComponent<Image>().raycastTarget = false;
+        dragIcon = Icon(dragGhost, 6, 6, 0);
+        dragIcon.raycastTarget = false;
+        dragGhost.gameObject.SetActive(false);
         Close();
     }
 
@@ -100,13 +120,21 @@ internal sealed class MapSkillUI
         Browse(-1);
     }
 
+    public void Reload()
+    {
+        if (!window.gameObject.activeSelf) return;
+        CancelDrag();
+        Browse(-1);
+    }
+
     public void Close()
     {
+        CancelDrag();
         window.gameObject.SetActive(false);
         if (previewFx != null) previewFx.Stop();
     }
 
-    private static string JobName(int id)
+    internal static string JobName(int id)
     {
         if (id == 0) return "新手";
         if (id == 1000) return "初心者";
@@ -156,6 +184,7 @@ internal sealed class MapSkillUI
             Entry s = list[page * 4 + i];
             var row = Box(book, "Skill", 5, 93 + 41*i, 164, 39, s == skill ? new Color32(190, 228, 251, 255) : Paper);
             Click(row.GetComponent<Image>(), () => Select(s));
+            if (s.Active && skills.CanUse(s)) DragSource(row, s);
             Icon(row, 3, 3, s.id);
             Label(row, Name(s), 39, 2, 124, 17, 11, Ink, true);
             Label(row, Kind(s) + "    Lv." + s.level, 39, 19, 124, 17, 10, Blue, true);
@@ -218,7 +247,7 @@ internal sealed class MapSkillUI
         cast = ButtonAt(detail, canUse ? "施放" : "不可施放", 102, 293, 90, 31, () => skills.TryCast(s));
         cast.interactable = canUse;
         ButtonAt(detail, "关闭", 226, 293, 87, 31, Close);
-        binding = Label(detail, canUse ? "点击数字绑定当前等级" : (s.CanPreview ? "仅供试放" : "仅供查看"), 8, 326, 305, 29, 13, Color.white);
+        binding = Label(detail, canUse ? "拖到技能栏或点数字装配" : (s.CanPreview ? "仅供试放" : "仅供查看"), 8, 326, 305, 29, 13, Color.white);
         for (int i = 0; i < 6; i++)
         {
             int slot = i;
@@ -270,6 +299,85 @@ internal sealed class MapSkillUI
             child.gameObject.SetActive(false);
             UnityEngine.Object.Destroy(child.gameObject);
         }
+    }
+
+    private void DragSource(RectTransform row, Entry skill)
+    {
+        var trigger = row.gameObject.AddComponent<EventTrigger>();
+        if (trigger.triggers == null) trigger.triggers = new List<EventTrigger.Entry>();
+        AddTrigger(trigger, EventTriggerType.BeginDrag, e => BeginDrag(skill, e));
+        AddTrigger(trigger, EventTriggerType.Drag, DragMove);
+        AddTrigger(trigger, EventTriggerType.EndDrag, e => EndDrag(skill, e));
+    }
+
+    private static void AddTrigger(EventTrigger trigger, EventTriggerType type, Action<PointerEventData> action)
+    {
+        var entry = new EventTrigger.Entry { eventID = type };
+        entry.callback.AddListener(data => action((PointerEventData)data));
+        trigger.triggers.Add(entry);
+    }
+
+    private void BeginDrag(Entry skill, PointerEventData e)
+    {
+        if (!skills.CanUse(skill)) return;
+        CancelDrag();
+        dragging = skill;
+        fx.SetIcon(dragIcon, skill.id);
+        dragGhost.gameObject.SetActive(true);
+        dragGhost.SetAsLastSibling();
+        MoveGhost(e);
+    }
+
+    private void DragMove(PointerEventData e)
+    {
+        if (dragging == null) return;
+        MoveGhost(e);
+        HighlightSlot(SlotAt(e.position, e.pressEventCamera));
+    }
+
+    private void EndDrag(Entry skill, PointerEventData e)
+    {
+        if (dragging == null) return;
+        int slot = SlotAt(e.position, e.pressEventCamera);
+        if (slot >= 0 && skills.CanUse(skill))
+        {
+            skills.Assign(skill, slot);
+            Refresh();
+            if (binding != null && selected != null && selected.id == skill.id)
+                binding.text = Name(skill) + "  已装配到技能栏 " + (slot + 1);
+        }
+        CancelDrag();
+    }
+
+    private void CancelDrag()
+    {
+        dragging = null;
+        if (dragGhost != null) dragGhost.gameObject.SetActive(false);
+        HighlightSlot(-1);
+    }
+
+    private void MoveGhost(PointerEventData e)
+    {
+        if (dragGhost == null || canvas == null) return;
+        if (RectTransformUtility.ScreenPointToLocalPointInRectangle(canvas, e.position, e.pressEventCamera,
+                out Vector2 local))
+            dragGhost.anchoredPosition = local;
+    }
+
+    private int SlotAt(Vector2 screen, Camera eventCamera)
+    {
+        for (int i = 0; i < slots.Length; i++)
+            if (slots[i] != null && RectTransformUtility.RectangleContainsScreenPoint(slots[i], screen, eventCamera))
+                return i;
+        return -1;
+    }
+
+    private void HighlightSlot(int slot)
+    {
+        if (slot == hoverSlot) return;
+        hoverSlot = slot;
+        for (int i = 0; i < slotFills.Length; i++)
+            if (slotFills[i] != null) slotFills[i].color = i == slot ? SlotHover : SlotColor;
     }
 
     private static Button Click(Graphic graphic, Action action)

@@ -71,6 +71,7 @@ public class GameMapBootstrap : MonoBehaviour
     private MapVitals vitals;
     private Text prompt;
     private MapSkillUI skillUI;
+    private MapGmUI gmUI;
 
     private GameObject talkPanel;
     private Text talkName;
@@ -251,8 +252,22 @@ public class GameMapBootstrap : MonoBehaviour
     private void ToggleSkills()
     {
         if (talkingNpc != null || chatting || (shop != null && shop.IsOpen)) return;
+        gmUI?.Close();
         bag?.Close();
         skillUI?.Toggle();
+    }
+
+    private void OnGmChanged(bool jobChanged)
+    {
+        if (stats == null) return;
+        if (jobChanged)
+        {
+            characterJob = stats.job;
+            ConfigureSkills();
+            skillUI?.Reload();
+        }
+        client?.SyncMapProgress();
+        bag?.Refresh();
     }
 
     private void BuildHud(Font font)
@@ -304,6 +319,8 @@ public class GameMapBootstrap : MonoBehaviour
         prompt.raycastTarget = false;
 
         skillUI = new MapSkillUI(hudCanvas, font, skills, effectPlayer, ToggleSkills);
+        gmUI = new MapGmUI(hudCanvas, font, stats, OnGmChanged);
+        BuildGmButton(font);
 
         if (client != null) online = new MapOnline(client, view, walker, animator, hudCanvas, font, cam);
         if (showExitButton) BuildExitButton(font);
@@ -321,6 +338,7 @@ public class GameMapBootstrap : MonoBehaviour
     {
         if (shop == null || shop.IsOpen || talkingNpc != null || view.Map == null) return;
         EndChat();
+        gmUI?.Close();
         if (!shop.Open(activeLook, closet))
         {
             view.ShowText(PlayerWorld() + Vector3.up, "商城数据暂不可用", Color.yellow);
@@ -343,6 +361,7 @@ public class GameMapBootstrap : MonoBehaviour
 
     private void OnDisable()
     {
+        gmUI?.Close();
         skillUI?.Close();
         online?.Leave();
         if (chatting) EndChat();
@@ -413,6 +432,43 @@ public class GameMapBootstrap : MonoBehaviour
         hint.raycastTarget = false;
 
         talkPanel.SetActive(false);
+    }
+
+    private void BuildGmButton(Font font)
+    {
+        var go = new GameObject("GmButton", typeof(RectTransform), typeof(Image), typeof(Button));
+        go.transform.SetParent(hudCanvas, false);
+        var rt = go.GetComponent<RectTransform>();
+        rt.anchorMin = rt.anchorMax = new Vector2(1f, 1f);
+        rt.pivot = new Vector2(1f, 1f);
+        rt.anchoredPosition = new Vector2(-142f, -10f);
+        rt.sizeDelta = new Vector2(64f, 40f);
+
+        var img = go.GetComponent<Image>();
+        img.color = new Color(0.32f, 0.21f, 0.12f, 0.94f);
+        var btn = go.GetComponent<Button>();
+        btn.targetGraphic = img;
+        btn.navigation = new Navigation { mode = Navigation.Mode.None };
+        btn.onClick.AddListener(() =>
+        {
+            skillUI?.Close();
+            gmUI?.Toggle();
+        });
+
+        var textGo = new GameObject("Text", typeof(RectTransform), typeof(Text));
+        textGo.transform.SetParent(go.transform, false);
+        var tr = textGo.GetComponent<RectTransform>();
+        tr.anchorMin = Vector2.zero;
+        tr.anchorMax = Vector2.one;
+        tr.offsetMin = Vector2.zero;
+        tr.offsetMax = Vector2.zero;
+        var text = textGo.GetComponent<Text>();
+        text.font = font;
+        text.fontSize = 19;
+        text.alignment = TextAnchor.MiddleCenter;
+        text.color = new Color(1f, 0.86f, 0.48f);
+        text.text = "GM";
+        text.raycastTarget = false;
     }
 
     private void BuildExitButton(Font font)
@@ -515,6 +571,7 @@ public class GameMapBootstrap : MonoBehaviour
         online?.Leave();
         if (chatting) EndChat();
         CloseShop();
+        gmUI?.Close();
         var previous = view.Map;
         mapId = newMapId;
         CloseTalk();
@@ -594,9 +651,14 @@ public class GameMapBootstrap : MonoBehaviour
         if (Input.GetKeyDown(KeyCode.Q)) view.SetZoom(view.Zoom - 0.1f);
         if (Input.GetKeyDown(KeyCode.E)) view.SetZoom(view.Zoom + 0.1f);
         if (Input.GetKeyDown(KeyCode.K)) ToggleSkills();
-        if (Input.GetKeyDown(KeyCode.Escape)) skillUI?.Close();
+        if (Input.GetKeyDown(KeyCode.Escape))
+        {
+            if (gmUI != null && gmUI.IsOpen) gmUI.Close();
+            else skillUI?.Close();
+        }
         if (Input.GetKeyDown(KeyCode.I) && bag != null)
         {
+            gmUI?.Close();
             skillUI?.Close();
             bag.Toggle();
         }
