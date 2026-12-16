@@ -11,8 +11,8 @@ public partial class GameClient
     public float entryMapZoom = 1f;
 
     /// <summary>登录、创角和世界模式共用的初始客户区尺寸。用户调整后保持原尺寸。</summary>
-    public int mapWindowWidth = 1200;
-    public int mapWindowHeight = 800;
+    public int mapWindowWidth = 600;
+    public int mapWindowHeight = 400;
 
     private void ApplyStartupResolution()
     {

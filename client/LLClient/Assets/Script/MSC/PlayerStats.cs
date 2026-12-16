@@ -25,8 +25,7 @@ public class MapInitialStats
 
 /// <summary>
 /// 地图里的角色数值：等级 / 经验 / HP / MP / 力敏智运 / AP / 金币。
-/// 初始值来自账号角色数据（MapInitialStats），升级和消耗都在本地算，
-/// 不会回写服务器（服务端还没这套协议）。
+/// 等级与属性由 GameClient 保存到服务器，金币与道具由 MapInventory 在本机分角色保存。
 ///
 /// 经验表用原版 1~30 级的经典数值，30 级以后按 1.12 倍递增近似。
 /// </summary>
@@ -157,7 +156,7 @@ public class PlayerStats : MonoBehaviour
             {
                 equippedWeaponId = id;
                 // 武器攻击力 = incPAD（魔法武器用 incMAD）
-                weaponAttack = info.pad > 0 ? info.pad : info.mad;
+                weaponAttack = JobCatalog.Family(job) == 2 && info.mad > 0 ? info.mad : info.pad;
             }
             else bonusAttack += info.pad;
         }
@@ -195,8 +194,8 @@ public class PlayerStats : MonoBehaviour
         get
         {
             if (level <= ExpTable.Length) return ExpTable[Mathf.Max(0, level - 1)];
-            float grown = ExpTable[ExpTable.Length - 1] * Mathf.Pow(1.12f, level - ExpTable.Length);
-            return Mathf.RoundToInt(grown);
+            double grown = ExpTable[ExpTable.Length - 1] * System.Math.Pow(1.12, level - ExpTable.Length);
+            return (int)System.Math.Min(int.MaxValue, System.Math.Round(grown));
         }
     }
 
@@ -217,24 +216,32 @@ public class PlayerStats : MonoBehaviour
     /// <summary>加经验并结算升级，返回升了几级。</summary>
     public int AddExp(int amount)
     {
-        if (amount <= 0) return 0;
-        exp += amount;
+        if (amount <= 0 || level >= MaxLevel) return 0;
+        long total = (long)exp + amount;
         int gained = 0;
-        while (exp >= ExpToNext)
+        while (level < MaxLevel && total >= ExpToNext)
         {
-            exp -= ExpToNext;
+            total -= ExpToNext;
             LevelUp();
             gained++;
-            if (gained > 200) break;   // 保险
         }
+        exp = level == MaxLevel ? 0 : (int)total;
         return gained;
     }
 
     private void LevelUp()
     {
         level++;
-        maxHp += 5;
-        maxMp += 3;
+        switch (JobCatalog.Family(job))
+        {
+            case 1: maxHp += Random.Range(24, 29); maxMp += Random.Range(4, 7); break;
+            case 2: maxHp += Random.Range(10, 15); maxMp += Random.Range(22, 25); break;
+            case 3:
+            case 4: maxHp += Random.Range(20, 25); maxMp += Random.Range(14, 17); break;
+            case 5: maxHp += Random.Range(22, 29); maxMp += Random.Range(18, 24); break;
+            default: maxHp += Random.Range(12, 17); maxMp += Random.Range(10, 13); break;
+        }
+        maxMp += intStat / 10;
         ap += 5;
         hp = maxHp;
         mp = maxMp;
@@ -259,7 +266,7 @@ public class PlayerStats : MonoBehaviour
     /// <summary>0=力量 1=智力 2=敏捷 3=运气（按职业大类）。</summary>
     private int MainStatIndex()
     {
-        int cat = job / 100;
+        int cat = JobCatalog.Family(job);
         if (cat == 2) return 1;                       // 法师 → 智力
         if (cat == 3) return 2;                       // 弓手 → 敏捷
         if (cat == 4) return 3;                       // 飞侠 → 运气
@@ -276,7 +283,7 @@ public class PlayerStats : MonoBehaviour
 
     public void AddMesos(int amount)
     {
-        mesos = Mathf.Max(0, mesos + amount);
+        mesos = (int)System.Math.Max(0L, System.Math.Min(int.MaxValue, (long)mesos + amount));
     }
 
     private readonly System.Collections.Generic.Dictionary<int, int> inventory =

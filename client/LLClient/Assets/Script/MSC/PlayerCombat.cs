@@ -47,8 +47,7 @@ public class PlayerCombat : MonoBehaviour
     private void Update()
     {
         if (view == null || walker == null || animator == null) return;
-        if (Input.GetKeyDown(KeyCode.LeftControl) || Input.GetKeyDown(KeyCode.RightControl) ||
-            Input.GetKeyDown(KeyCode.Z))
+        if (Input.GetKeyDown(KeyCode.LeftControl) || Input.GetKeyDown(KeyCode.RightControl))
             TryAttack();
     }
 

@@ -6,7 +6,7 @@ using UnityEngine.UI;
 using static MapCashShop;
 
 /// <summary>
-/// 地图里的 GM 工具面板：一键满级、切换职业并学习该职业全部主动技能。
+/// 地图里的 GM 工具面板：一键满级、切换职业。
 /// </summary>
 internal sealed class MapGmUI
 {
@@ -39,7 +39,7 @@ internal sealed class MapGmUI
         ButtonAt(panel, "关闭", 576, 8, 68, 28, Close, 13);
         ButtonAt(panel, "一键满级（Lv." + PlayerStats.MaxLevel + "）", 16, 48, 170, 32, MaxLevel, 13);
         ButtonAt(panel, "领取全部满级装备", 196, 48, 164, 32, () => status.text = grantEquipment(), 13);
-        Label(panel, "选择职业后自动学习该职业全部主动技能", 372, 48, 272, 32,
+        Label(panel, "切换职业后按 K 分配技能点", 372, 48, 272, 32,
             13, new Color32(176, 213, 236, 255), true);
         Label(panel, "选择职业", 16, 86, 120, 24, 15, Gold, true);
         status = Label(panel, "点击上方按钮一键满级，或在下方选择职业", 16, 442, 628, 30, 13,
@@ -95,7 +95,7 @@ internal sealed class MapGmUI
         stats.job = job;
         changed?.Invoke(true);
         Refresh();
-        status.text = "已切换职业：" + MapSkillUI.JobName(job) + "（" + job + "），已学习该职业全部主动技能";
+        status.text = "已切换职业：" + MapSkillUI.JobName(job) + "（" + job + "），按 K 分配技能点";
     }
 
     private Button ButtonAt(Transform parent, string title, float x, float y, float w, float h,

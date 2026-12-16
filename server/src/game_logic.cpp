@@ -17,6 +17,15 @@ namespace net {
 
 namespace {
 
+bool is_first_job(std::int64_t job) {
+    switch (job) {
+        case 100: case 200: case 300: case 400: case 500:
+        case 1100: case 1200: case 1300: case 1400: case 1500:
+        case 2100: case 2200: return true;
+        default: return false;
+    }
+}
+
 int env_int(const char* name, int def) {
     const char* v = std::getenv(name);
     if (v == nullptr || *v == '\0') return def;
@@ -463,7 +472,9 @@ void GameLogic::handle_save_char(Session& session, const std::string& body) {
     }
 
     // 允许保存已有高阶职业，普通存档请求不能用来转职或覆盖高阶职业。
-    if ((job > 100 || prof.character.job > 100) && job != prof.character.job) {
+    const auto old_job = prof.character.job;
+    const bool beginner = old_job == 0 || old_job == 1000 || old_job == 2000 || old_job == 2001;
+    if (job != old_job && !(beginner && level >= 10 && is_first_job(job))) {
         server_.send_to(session.id(), S2C_SAVE_CHAR_RESP, "ERR|job_mismatch");
         return;
     }
@@ -639,7 +650,9 @@ bool parse_character_body(const std::string& body, CharacterInfo& out) {
     if (max_hp < 1 || max_hp > 1000000 || hp > max_hp) return false;
     if (max_mp < 1 || max_mp > 1000000 || mp > max_mp) return false;
     if (str > 9999 || dex > 9999 || int_ > 9999 || luk > 9999) return false;
-    if (ap > 1000 || job > 100 || fame > 1000) return false;
+    if (level != 10 || !is_first_job(job) || exp_low != 0 || ap != 0 || fame != 0) return false;
+    if (str + dex + int_ + luk != 70 || hp != max_hp || mp != max_mp ||
+        max_hp > 300 || max_mp > 250) return false;
 
     CharacterInfo c;
     c.created = true;

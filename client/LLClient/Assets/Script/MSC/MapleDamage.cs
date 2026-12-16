@@ -19,7 +19,7 @@ public static class MapleDamage
     {
         if (stats == null) return 1;
 
-        int cat = stats.job / 100;
+        int cat = JobCatalog.Family(stats.job);
         float main, secondary;
         switch (cat)
         {

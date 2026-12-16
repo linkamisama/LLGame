@@ -7,7 +7,7 @@ using UnityEngine.UI;
 public sealed class MapPetWindow : MonoBehaviour
 {
     private Material mask;
-    public static float PixelScale => Mathf.Min(1.6f, Mathf.Min(Screen.width / 122f, Screen.height / 134f));
+    public static float PixelScale => Mathf.Min(0.8f, Mathf.Min(Screen.width / 122f, Screen.height / 134f));
     private static Vector2 Radii => new Vector2(58f, 64f) * PixelScale;
 
     public static bool Contains(Vector2 point)
@@ -120,7 +120,7 @@ internal sealed class MapModeMenu
             float px = Screen.height / (2f * camera.orthographicSize * GameMapView.PixelsPerUnit);
             if (Mathf.Abs(mouse.x - center.x) > 38 * px || Mathf.Abs(mouse.y - center.y) > 44 * px) return;
         }
-        float scale = pet ? Mathf.Min(1, MapPetWindow.PixelScale / 1.5f) : Mathf.Clamp(Screen.height / 720f, 1, 1.5f);
+        float scale = pet ? Mathf.Min(1, MapPetWindow.PixelScale / 1.25f) : Mathf.Clamp(Screen.height / 720f, 1, 1.5f);
         menu.localScale = Vector3.one * scale;
         menu.anchoredPosition = pet ? new Vector2(Screen.width, Screen.height) * 0.5f :
             new Vector2(Mathf.Clamp(mouse.x + 60 * scale, 60 * scale, Screen.width - 60 * scale),

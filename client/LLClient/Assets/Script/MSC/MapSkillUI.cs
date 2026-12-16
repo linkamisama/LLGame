@@ -1,7 +1,6 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Linq;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
@@ -11,10 +10,11 @@ using static MapCashShop;
 internal sealed class MapSkillUI
 {
     private readonly PlayerSkills skills;
+    private readonly Action<int> promote;
     private readonly SkillEffectPlayer fx;
     private readonly Font font;
     private readonly RectTransform canvas;
-    private readonly RectTransform window, book, detail, jobs;
+    private readonly RectTransform window, book, detail;
     private readonly RectTransform[] slots = new RectTransform[6];
     private readonly Image[] slotFills = new Image[6];
     private readonly RawImage[] icons = new RawImage[6], shade = new RawImage[6];
@@ -28,7 +28,8 @@ internal sealed class MapSkillUI
     private RawImage dragIcon;
     private int hoverSlot = -1;
     private int page;
-    private bool mine;
+    private int displayedLevel;
+    private int filter;
     private MapleCharacterAnimator preview;
     private SkillEffectPlayer previewFx;
     private RectTransform mark;
@@ -41,9 +42,10 @@ internal sealed class MapSkillUI
     private static readonly Color SlotColor = new Color32(65, 101, 131, 255);
     private static readonly Color SlotHover = new Color32(87, 151, 108, 255);
 
-    public MapSkillUI(RectTransform hud, Font uiFont, PlayerSkills player, SkillEffectPlayer effects, Action toggle)
+    public MapSkillUI(RectTransform hud, Font uiFont, PlayerSkills player, SkillEffectPlayer effects, Action toggle, Action<int> onPromote)
     {
         skills = player;
+        promote = onPromote;
         fx = effects;
         font = uiFont;
         canvas = hud;
@@ -72,17 +74,6 @@ internal sealed class MapSkillUI
         book = Art(window, "SkillBook", 0, 0, 175, 289).rectTransform;
         book.localScale = Vector3.one * 1.4f;
         detail = Box(window, "Description", 251, 0, 321, 405, Ink);
-        jobs = Box(window, "Jobs", 0, 0, 572, 405, Ink);
-        ButtonAt(jobs, "返回", 494, 6, 68, 25, () => jobs.gameObject.SetActive(false));
-        Label(jobs, "选择职业查看技能和动作", 10, 4, 300, 28, 15, Color.white, true);
-        int index = 0;
-        foreach (int job in MapSkillBook.Entries.Select(s => s.job).Distinct().Where(MapSkillBook.IsPlayerJob))
-        {
-            int id = job;
-            ButtonAt(jobs, JobName(job), 6 + index%7 * 80, 38 + index/7 * 33, 77, 29,
-                () => Browse(id), 12);
-            index++;
-        }
         dragGhost = Box(canvas, "SkillDragGhost", 0, 0, 44, 44, new Color(0.08f, 0.18f, 0.28f, 0.92f));
         dragGhost.anchorMin = dragGhost.anchorMax = dragGhost.pivot = Vector2.one * 0.5f;
         dragGhost.GetComponent<Image>().raycastTarget = false;
@@ -107,6 +98,11 @@ internal sealed class MapSkillUI
                 shade[i].texture = masks[Mathf.Clamp((int)((1 - fraction) * 16), 0, 15)];
             }
             seconds[i].text = left > 0 ? Mathf.CeilToInt(left).ToString() : "";
+        }
+        if (window.gameObject.activeSelf && displayedLevel != skills.Level)
+        {
+            if (selected != null) Select(selected);
+            else Browse(-1);
         }
         if (window.gameObject.activeSelf && cast != null)
             cast.interactable = skills.CanUse(selected) && !skills.Casting && skills.Cooldown(selected) <= 0;
@@ -136,10 +132,7 @@ internal sealed class MapSkillUI
 
     internal static string JobName(int id)
     {
-        if (id == 0) return "新手";
-        if (id == 1000) return "初心者";
-        if (id == 2000) return "战神新手";
-        if (id == 2001) return "龙神新手";
+        if (id == 0 || id == 1000 || id == 2000 || id == 2001) return "未转职";
         if (id >= 2100) return (id >= 2200 ? "龙神" : "战神") + " " + id;
         if (id >= 1100 && id <= 1511)
             return new[] { "魂骑士", "炎术士", "风灵使者", "夜行者", "奇袭者" }[id / 100 - 11] + " " + id;
@@ -151,15 +144,41 @@ internal sealed class MapSkillUI
 
     private void Browse(int job)
     {
-        jobs.gameObject.SetActive(false);
-        mine = job < 0;
+        filter = job;
         list.Clear();
-        if (mine) list.AddRange(MapSkillBook.ForJob(skills.Job, int.MaxValue, true).Select(skills.Preferred));
-        else list.AddRange(MapSkillBook.Entries.Where(s => s.job == job));
-        if (list.Count == 0) return;
-        var first = list.Find(s => s.Active) ?? list[0];
+        foreach (var entry in skills.Available)
+            if (job < 0 || entry.job == job) list.Add(entry);
+        if (list.Count == 0)
+        {
+            selected = null;
+            Clear(book);
+            Clear(detail);
+            displayedLevel = skills.Level;
+            Label(detail, skills.Level < 10 ? "达到 10 级后可选择一转职业" : "选择一转职业（确认后不能更改）",
+                10, 20, 301, 36, 16, Gold);
+            int index = 0;
+            foreach (int id in JobCatalog.FirstJobs)
+            {
+                int jobId = id;
+                ButtonAt(detail, JobName(id), 10 + index % 2 * 153, 68 + index / 2 * 43, 146, 34,
+                    () => ConfirmJob(jobId), 13).interactable = skills.Level >= 10;
+                index++;
+            }
+            ButtonAt(detail, "关闭", 115, 346, 90, 31, Close);
+            return;
+        }
+        var first = list.Find(s => s.Active && (skills.CanUse(s) || skills.UpgradeBlock(s) == null)) ?? list[0];
         page = list.IndexOf(first) / 4;
         Select(first);
+    }
+
+    private void ConfirmJob(int job)
+    {
+        Clear(detail);
+        Label(detail, "确定转职为 " + JobName(job) + "？", 8, 118, 305, 40, 17, Gold);
+        Label(detail, "转职后无法重新选择", 8, 163, 305, 31, 14, Color.white);
+        ButtonAt(detail, "返回", 48, 219, 100, 35, () => Browse(-1));
+        ButtonAt(detail, "确定转职", 173, 219, 100, 35, () => promote(job));
     }
 
     private void Turn(int direction)
@@ -173,10 +192,13 @@ internal sealed class MapSkillUI
     private void Select(Entry skill)
     {
         selected = skill;
+        displayedLevel = skills.Level;
         Clear(book);
         Clear(detail);
-        ButtonAt(book, "我的技能", 4, 24, 70, 17, () => Browse(-1), 10);
-        ButtonAt(book, "职业图鉴", 76, 24, 70, 17, () => jobs.gameObject.SetActive(true), 10);
+        ButtonAt(book, filter < 0 ? "全部技能" : "查看全部", 4, 24, 70, 17, () => Browse(-1), 10);
+        int next = filter < 0 ? skills.Job : MapSkillBook.ParentJob(filter);
+        if (next < 0) next = skills.Job;
+        ButtonAt(book, JobName(next) + " ›", 76, 24, 96, 17, () => Browse(next), 10);
         ButtonAt(book, "×", 151, 3, 19, 16, Close, 12);
         Label(book, JobName(skill.job), 47, 58, 116, 24, 12, Color.white);
         for (int i = 0; i < 4 && page * 4 + i < list.Count; i++)
@@ -187,9 +209,9 @@ internal sealed class MapSkillUI
             if (s.Active && skills.CanUse(s)) DragSource(row, s);
             Icon(row, 3, 3, s.id);
             Label(row, Name(s), 39, 2, 124, 17, 11, Ink, true);
-            Label(row, Kind(s) + "    Lv." + s.level, 39, 19, 124, 17, 10, Blue, true);
+            Label(row, Kind(s) + "    Lv." + skills.RankOf(s.id) + "/" + s.level, 39, 19, 124, 17, 10, Blue, true);
         }
-        Label(book, "－", 61, 264, 52, 16, 11, Ink);
+        Label(book, skills.Remaining.ToString(), 61, 264, 52, 16, 11, Ink);
         ButtonAt(book, "<", 116, 265, 15, 16, () => Turn(-1), 11);
         Label(book, (page + 1) + "/" + Pages, 131, 265, 24, 16, 9, Ink);
         ButtonAt(book, ">", 155, 265, 15, 16, () => Turn(1), 11);
@@ -198,21 +220,17 @@ internal sealed class MapSkillUI
 
     private void Describe()
     {
-        Entry s = selected;
+        Entry entry = selected;
+        int rank = skills.RankOf(entry.id);
+        Entry s = entry.AtLevel(Mathf.Max(1, rank));
         bool canUse = skills.CanUse(s);
-        Label(detail, Name(s), 12, 4, 206, 31, 17, Gold, true);
-        Label(detail, "Lv." + s.level, 234, 4, 49, 31, 13, Color.white);
-        if (s.ranks != null && s.ranks.Length > 1)
+        Label(detail, Name(s), 10, 4, 158, 31, 15, Gold, true);
+        Label(detail, "Lv." + rank + "/" + entry.level, 168, 4, 71, 31, 13, Color.white);
+        string reason = skills.UpgradeBlock(entry);
+        ButtonAt(detail, "加点 +1", 242, 6, 70, 25, () =>
         {
-            void ChangeLevel(int delta)
-            {
-                int index = list.IndexOf(s);
-                list[index] = s.AtLevel(s.level + delta);
-                Select(list[index]);
-            }
-            ButtonAt(detail, "-", 210, 7, 24, 24, () => ChangeLevel(-1)).interactable = s.level > 1;
-            ButtonAt(detail, "+", 284, 7, 24, 24, () => ChangeLevel(1)).interactable = s.level < s.ranks[s.ranks.Length - 1].level;
-        }
+            if (skills.Upgrade(entry)) Select(entry);
+        }, 13).interactable = reason == null;
         var info = SkillCatalog.Instance.Get(s.id);
         string desc = (info?.desc ?? "").Replace("\\n", "\n").Replace("#c", "").Replace("#", "");
         var body = Box(detail, "SkillInfo", 7, 36, 307, 118, Paper);
@@ -225,7 +243,7 @@ internal sealed class MapSkillUI
             s.damage > 0 ? s.damage + "% × " + s.attackCount :
             s.restore > 0 ? "恢复 " + s.restore + " HP" :
             s.speed > 0 ? "速度 +" + s.speed + "%" : Kind(s);
-        Label(body, "MP " + s.mpCon + "     " + value + (s.cooltimeMs > 0 ? "     冷却 " + s.cooltimeMs/1000 + " 秒" : ""),
+        Label(body, (rank == 0 ? "预览 Lv.1   " : "") + "MP " + s.mpCon + "     " + value + (s.cooltimeMs > 0 ? "     冷却 " + s.cooltimeMs/1000 + " 秒" : ""),
             7, 85, 293, 26, 14, Blue);
         var stage = Box(detail, "Preview", 7, 159, 307, 128, new Color32(64, 95, 128, 255));
         stage.gameObject.AddComponent<RectMask2D>();
@@ -247,7 +265,8 @@ internal sealed class MapSkillUI
         cast = ButtonAt(detail, canUse ? "施放" : "不可施放", 102, 293, 90, 31, () => skills.TryCast(s));
         cast.interactable = canUse;
         ButtonAt(detail, "关闭", 226, 293, 87, 31, Close);
-        binding = Label(detail, canUse ? "拖到技能栏或点数字装配" : (s.CanPreview ? "仅供试放" : "仅供查看"), 8, 326, 305, 29, 13, Color.white);
+        string hint = reason ?? (canUse ? "拖动技能或点击数字绑定" : "点击加点学习技能");
+        binding = Label(detail, "剩余 SP " + skills.Remaining + "    " + hint, 8, 326, 305, 29, 13, Color.white);
         for (int i = 0; i < 6; i++)
         {
             int slot = i;
@@ -267,19 +286,12 @@ internal sealed class MapSkillUI
     {
         var look = skills.PreviewLook;
         if (look == null) return;
-        if (!mine && selected.job != 0)
-        {
-            int job = selected.job;
-            if (job >= 1100 && job <= 1511) job -= 1000;
-            look.weaponId = job >= 2200 ? JobCatalog.WeaponWand :
-                job >= 2100 ? JobCatalog.WeaponPolearm : JobCatalog.WeaponForJob(job);
-        }
         if (weapon > 0) look.weaponId = weapon;
         previewFx.Stop();
         preview.Configure(look);
         preview.playRate = 1f;
         preview.Play("stand1");
-        if (selected.CanPreview) previewFx.StartCoroutine(Demonstrate(selected, look.weaponId));
+        if (selected.CanPreview) previewFx.StartCoroutine(Demonstrate(selected.AtLevel(Mathf.Max(1, skills.RankOf(selected.id))), look.weaponId));
     }
 
     private IEnumerator Demonstrate(Entry s, int weapon)

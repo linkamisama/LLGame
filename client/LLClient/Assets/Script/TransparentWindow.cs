@@ -69,7 +69,7 @@ public class TransparentWindow : MonoBehaviour
         // 首次进地图只切换鼠标穿透。Resize 使用外框尺寸，不能再传入客户区尺寸。
         if (!switching) return;
         SetFrameless(pet);
-        Resize(pet ? 196 : width, pet ? 216 : height);
+        Resize(pet ? 98 : width, pet ? 108 : height);
 #endif
     }
     bool panelsPrepared;

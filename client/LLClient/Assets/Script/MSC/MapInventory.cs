@@ -10,6 +10,7 @@ internal sealed class MapInventory
     private class Snapshot
     {
         public int[] worn;
+        public int mesos;
         public List<int> ids = new List<int>();
         public List<int> counts = new List<int>();
     }
@@ -30,12 +31,15 @@ internal sealed class MapInventory
     private void Restore()
     {
         stats.ClearInventory();
-        if (string.IsNullOrEmpty(key) || !PlayerPrefs.HasKey(key)) return;
+        if (string.IsNullOrEmpty(key)) return;
+        stats.mesos = 0;
+        if (!PlayerPrefs.HasKey(key)) return;
         Snapshot data;
         try { data = JsonUtility.FromJson<Snapshot>(PlayerPrefs.GetString(key)); }
         catch (ArgumentException) { Debug.LogWarning("背包存档解析失败"); return; }
         if (data?.worn == null || data.worn.Length != SlotCount || data.ids == null ||
             data.counts == null || data.ids.Count != data.counts.Count) return;
+        stats.mesos = Mathf.Max(0, data.mesos);
         for (int i = 0; i < data.ids.Count; ++i)
             if (data.ids[i] > 0 && data.counts[i] > 0)
                 stats.AddItem(data.ids[i], ItemCatalog.NameOf(data.ids[i]), data.counts[i]);
@@ -50,7 +54,7 @@ internal sealed class MapInventory
     public void Save()
     {
         if (string.IsNullOrEmpty(key)) return;
-        var data = new Snapshot { worn = new int[SlotCount] };
+        var data = new Snapshot { worn = new int[SlotCount], mesos = stats.mesos };
         for (int slot = SlotCoat; slot < SlotCount; ++slot) data.worn[slot] = Look.GetSlot(slot);
         foreach (var pair in stats.Items)
         {

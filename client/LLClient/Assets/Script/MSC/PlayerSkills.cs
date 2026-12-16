@@ -13,25 +13,66 @@ public class PlayerSkills : MonoBehaviour
     private PlayerStats stats;
     private readonly Dictionary<int, float> readyAt = new Dictionary<int, float>();
     private readonly Entry[] bar = new Entry[6];
-    private List<Entry> learned = new List<Entry>();
-    private string prefKey;
+    private readonly List<Entry> available = new List<Entry>();
+    private readonly Dictionary<int, int> invested = new Dictionary<int, int>();
+    private string prefKey, pointsKey;
 
     public IReadOnlyList<Entry> Bar => bar;
+    public IReadOnlyList<Entry> Available => available;
     public bool Casting { get; private set; }
     public int Job { get; private set; }
     public int Level => stats != null ? stats.level : 1;
     public MapleCharacterLook PreviewLook => look?.CopyForPreview();
-    public bool CanUse(Entry skill) => skill != null && learned.Exists(e => e.id == skill.id);
 
-    public Entry Preferred(Entry skill)
+    // 只持久化投入，升级、切图和重新登录均按当前等级结算，避免重复发点。
+    public static int Earned(int level) => level < 10 ? 0 : 1 + 3 * (Mathf.Min(level, PlayerStats.MaxLevel) - 10);
+    public int Remaining
     {
-        if (!CanUse(skill) || skill.ranks == null) return skill;
-        int saved = PlayerPrefs.GetInt(prefKey + "rank." + skill.id, 0);
-        if (saved > 0) return skill.AtLevel(saved);
-        // 存档尚无已学技能等级。首次配置按最大蓝量可负担的最高档选取，之后以绑定为准。
-        var affordable = System.Array.FindLast(skill.ranks, rank => rank.mpCon <= stats.maxMp);
-        return skill.AtLevel(affordable?.level ?? skill.ranks[0].level);
+        get
+        {
+            int points = Earned(Level);
+            foreach (var rank in invested.Values) points -= rank;
+            return Mathf.Max(0, points);
+        }
     }
+
+    public int RankOf(int id) => invested.TryGetValue(id, out int rank) ? rank : 0;
+
+    public string UpgradeBlock(Entry skill)
+    {
+        if (skill == null || !available.Contains(skill)) return "职业不符";
+        if (RankOf(skill.id) >= skill.level) return "已满级";
+        if (skill.requirements != null)
+            foreach (var req in skill.requirements)
+                if (RankOf(req.id) < req.level)
+                    return "需要 " + (available.Find(e => e.id == req.id)?.name ?? req.id.ToString()) + " Lv." + req.level;
+        return Remaining == 0 ? "技能点不足" : null;
+    }
+
+    public bool Upgrade(Entry skill)
+    {
+        if (UpgradeBlock(skill) != null) return false;
+        int rank = RankOf(skill.id) + 1;
+        invested[skill.id] = rank;
+        PlayerPrefs.SetInt(pointsKey + skill.id, rank);
+        if (skill.Active)
+        {
+            int slot = System.Array.FindIndex(bar, e => e?.id == skill.id);
+            if (slot < 0 && rank == 1) slot = System.Array.IndexOf(bar, null);
+            if (slot >= 0) bar[slot] = skill.AtLevel(rank);
+        }
+        SaveBar();
+        return true;
+    }
+
+    private Entry Learned(Entry skill)
+    {
+        if (skill == null || RankOf(skill.id) == 0) return null;
+        return available.Find(e => e.id == skill.id && e.Active)?.AtLevel(RankOf(skill.id));
+    }
+
+    public bool CanUse(Entry skill) => skill != null && skill.Active && RankOf(skill.id) > 0;
+
     public float Cooldown(Entry skill) => skill != null && readyAt.TryGetValue(skill.id, out float end)
         ? Mathf.Max(0f, end - Time.time) : 0f;
 
@@ -51,26 +92,47 @@ public class PlayerSkills : MonoBehaviour
         if (key == prefKey) return;
         if (prefKey != null) readyAt.Clear();
         prefKey = key;
-        learned = MapSkillBook.ForJob(job, int.MaxValue);
+        pointsKey = "LLClient.SkillPoints.v1." + characterName + ".";
+        available.Clear();
+        available.AddRange(MapSkillBook.ForJob(job));
+        invested.Clear();
+        // 先恢复前置职业，再恢复本职业。旧快捷栏的预览等级不能当作加点记录。
+        int budget = Earned(Level);
+        for (int i = available.Count - 1; i >= 0; --i)
+        {
+            var skill = available[i];
+            int rank = Mathf.Clamp(PlayerPrefs.GetInt(pointsKey + skill.id, 0), 0, Mathf.Min(budget, skill.level));
+            if (rank == 0) continue;
+            invested[skill.id] = rank;
+            budget -= rank;
+        }
         System.Array.Clear(bar, 0, bar.Length);
         for (int i = 0; i < bar.Length; i++)
         {
             int id = PlayerPrefs.GetInt(prefKey + i, 0);
-            var saved = learned.Find(e => e.id == id);
-            if (saved != null && !System.Array.Exists(bar, e => e == saved)) bar[i] = saved;
+            var saved = Learned(available.Find(e => e.id == id));
+            if (saved != null && !System.Array.Exists(bar, e => e?.id == id)) bar[i] = saved;
         }
-        for (int i = 0; i < bar.Length; i++)
-            if (bar[i] == null) bar[i] = learned.Find(e => System.Array.IndexOf(bar, e) < 0);
-        for (int i = 0; i < bar.Length; i++) bar[i] = Preferred(bar[i]);
+        foreach (var skill in available)
+        {
+            int slot = System.Array.IndexOf(bar, null);
+            if (slot < 0) break;
+            if (CanUse(skill) && !System.Array.Exists(bar, e => e?.id == skill.id)) bar[slot] = Learned(skill);
+        }
     }
 
     public void Assign(Entry skill, int slot)
     {
         if (!CanUse(skill) || slot < 0 || slot >= bar.Length) return;
-        PlayerPrefs.SetInt(prefKey + "rank." + skill.id, skill.level);
+        skill = Learned(skill);
         int old = System.Array.FindIndex(bar, e => e != null && e.id == skill.id);
         if (old >= 0) bar[old] = bar[slot];
         bar[slot] = skill;
+        SaveBar();
+    }
+
+    private void SaveBar()
+    {
         for (int i = 0; i < bar.Length; i++) PlayerPrefs.SetInt(prefKey + i, bar[i]?.id ?? 0);
         PlayerPrefs.Save();
     }
@@ -87,7 +149,8 @@ public class PlayerSkills : MonoBehaviour
 
     public void TryCast(Entry skill)
     {
-        if (!CanUse(skill) || Casting || walker == null || view == null || view.Map == null ||
+        skill = Learned(skill);
+        if (skill == null || Casting || walker == null || view == null || view.Map == null ||
             walker.InputBlocked || walker.ActionLocked || walker.Climbing || stats.hp <= 0) return;
         float remaining = Cooldown(skill);
         if (remaining > 0 || !stats.TrySpendMp(skill.mpCon))

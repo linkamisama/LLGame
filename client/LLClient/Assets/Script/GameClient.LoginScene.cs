@@ -12,7 +12,7 @@ public partial class GameClient
     private RectTransform titleScene, createScene, nameBoard, settingsBoard;
     private RawImage titleLogo, driftingCloud;
     private Texture2D logoOpen, logoBlink, loginAtlas;
-    private Text genderValue;
+    private Text genderValue, jobValue;
     private Dictionary<string, object> creationNames;
     private bool choosingAppearance;
     private readonly Dictionary<Rect, Sprite> authSprites = new Dictionary<Rect, Sprite>();
@@ -250,20 +250,20 @@ public partial class GameClient
         card.SetAsLastSibling();
         Field(charNameInput, 29, 104, 146, 23, "输入角色名称");
         charNameInput.characterLimit = 12;
-        var rows = Place(createScene.Find("Customizer"), 521, 308, 160, 126);
+        var rows = Place(createScene.Find("Customizer"), 521, 305, 160, 136);
         rows.SetAsLastSibling();
         var layout = rows.GetComponent<LayoutGroup>();
         if (layout != null) layout.enabled = false;
         var ink = new Color32(103, 49, 20, 255);
         for (int i = 0; i < 6; i++)
         {
-            var row = Place(rows.Find("Row" + i), 0, 18*i, 160, 17);
+            var row = Place(rows.Find("Row" + i), 0, 17*i, 160, 17);
             SetBoard(row, "AvatarSel" + i);
             Arrow(row.Find("PrevButton"), false);
             Arrow(row.Find("NextButton"), true);
             Caption(charSlotValueTexts[i], 47, 0, 98, 17, 12, ink);
         }
-        var gender = Place(charFemaleToggle.transform, 521, 416, 160, 17);
+        var gender = Place(charFemaleToggle.transform, 521, 407, 160, 17);
         gender.SetAsLastSibling();
         SetBoard(gender, "AvatarSel6");
         if (charFemaleToggle.graphic != null) charFemaleToggle.graphic.gameObject.SetActive(false);
@@ -275,6 +275,16 @@ public partial class GameClient
             var b = MapCashShop.Box(gender, "Switch", 0, 0, 15, 16, Color.white);
             b.gameObject.AddComponent<Button>().onClick.AddListener(() => charFemaleToggle.isOn = !charFemaleToggle.isOn);
             Arrow(b, i == 1);
+        }
+        var jobRow = MapCashShop.Box(rows, "FirstJob", 0, 119, 160, 17, new Color32(255, 244, 207, 255));
+        MapChat.Label(jobRow, "职业", charNameInput.textComponent.font, 0, 0, 30, 17, 12, ink);
+        jobValue = MapChat.Label(jobRow, "", charNameInput.textComponent.font, 47, 0, 98, 17, 12, ink);
+        for (int i = 0; i < 2; ++i)
+        {
+            int step = i == 0 ? -1 : 1;
+            var arrow = MapCashShop.Box(jobRow, "ChangeJob", 0, 0, 15, 16, Color.white);
+            arrow.gameObject.AddComponent<Button>().onClick.AddListener(() => ChooseFirstJob(step));
+            Arrow(arrow, i == 1);
         }
         foreach (bool yes in new[] {true, false})
         {

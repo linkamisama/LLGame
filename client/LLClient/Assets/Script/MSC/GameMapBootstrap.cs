@@ -250,7 +250,7 @@ public class GameMapBootstrap : MonoBehaviour
     private void ConfigureSkills()
     {
         if (skills == null || activeLook == null) return;
-        skills.Configure(view, walker, animator, effectPlayer, activeLook, stats, characterJob, client?.MapName ?? "offline");
+        skills.Configure(view, walker, animator, effectPlayer, activeLook, stats, characterJob, client?.MapInventoryKey ?? "offline");
     }
 
     private void ToggleSkills()
@@ -267,6 +267,7 @@ public class GameMapBootstrap : MonoBehaviour
         if (jobChanged)
         {
             characterJob = stats.job;
+            stats.ApplyEquipment(activeLook);
             ConfigureSkills();
             skillUI?.Reload();
         }
@@ -322,7 +323,13 @@ public class GameMapBootstrap : MonoBehaviour
         prompt.color = new Color(1f, 0.95f, 0.55f, 0.95f);
         prompt.raycastTarget = false;
 
-        skillUI = new MapSkillUI(hudCanvas, font, skills, effectPlayer, ToggleSkills);
+        skillUI = new MapSkillUI(hudCanvas, font, skills, effectPlayer, ToggleSkills, id =>
+        {
+            if (stats.level < 10 || MapSkillBook.IsPlayerJob(stats.job) ||
+                System.Array.IndexOf(JobCatalog.FirstJobs, id) < 0) return;
+            stats.job = id;
+            OnGmChanged(true);
+        });
         gmUI = new MapGmUI(hudCanvas, font, stats, OnGmChanged, () =>
         {
             string result = inventory.GrantTopEquipment();
@@ -707,9 +714,9 @@ public class GameMapBootstrap : MonoBehaviour
         modeMenu?.Tick(petMode, PlayerWorld());
         if (petMode)
         {
-            // 保持地图模拟、拾取和联网，避免打开不可见的地图面板。
+            // 只屏蔽不可见的对话面板，传送和世界模式走同一条路径。
             walker.ConsumeNpcRequest();
-            walker.ConsumePortalRequest();
+            if (TryEnterPortal()) return;
             CollectDrops();
             return;
         }
@@ -748,12 +755,7 @@ public class GameMapBootstrap : MonoBehaviour
         if (follow != null)
             follow.ViewportSize = new Vector2(ReferenceViewport.y * aspect, ReferenceViewport.y);
 
-        var portal = walker.ConsumePortalRequest();
-        if (GameMapView.IsUsablePortal(portal))
-        {
-            LoadMap(portal.tm, portal.tn);
-            return;
-        }
+        if (TryEnterPortal()) return;
 
         var npc = walker.ConsumeNpcRequest();
         if (npc != null)
@@ -769,33 +771,56 @@ public class GameMapBootstrap : MonoBehaviour
     // ------------------------------------------------------------------
     // 经验 / 金币
     // ------------------------------------------------------------------
+    private bool TryEnterPortal()
+    {
+        var portal = walker.ConsumePortalRequest();
+        if (!GameMapView.IsUsablePortal(portal)) return false;
+        var data = MapData.Load(portal.tm);
+        if (data == null)
+        {
+            view.ShowText(PlayerWorld() + Vector3.up * 0.65f, "地图未开放", Color.yellow);
+            return true;
+        }
+        modeMenu?.Close();
+        LoadMap(portal.tm, portal.tn, data, null);
+        return true;
+    }
+
     private Vector3 PlayerWorld()
     {
         return new Vector3(walker.Position.x / GameMapView.PixelsPerUnit,
             -walker.Position.y / GameMapView.PixelsPerUnit, 0f);
     }
 
+    private float nextPickup;
+    private bool canPickUp;
+
     private void CollectDrops()
     {
-        if (stats == null) return;
+        canPickUp = false;
+        if (stats == null || stats.hp <= 0 || walker.InputBlocked) return;
         var origin = PlayerWorld();
-        view.CollectMesos(origin, amount =>
+        bool collect = (petMode || Input.GetKey(KeyCode.Z)) && Time.time >= nextPickup;
+        var drop = view.NearbyDrop(origin, collect);
+        if (drop == null) return;
+        canPickUp = true;
+        if (!collect) return;
+        nextPickup = Time.time + 0.16f;
+        if (drop.Amount > 0)
         {
-            stats.AddMesos(amount);
+            stats.AddMesos(drop.Amount);
             bag?.RefreshMoney();
-            view.ShowText(origin + Vector3.up * 1.2f, "+" + amount + " 金币",
-                new Color(1f, 0.9f, 0.45f));
-        });
-        view.CollectItems(origin, drop =>
+            view.ShowText(origin + Vector3.up * 1.2f, "+" + drop.Amount + " 金币", new Color(1f, 0.9f, 0.45f));
+        }
+        else
         {
-            if (drop == null) return;
-            stats.AddItem(drop.ItemId, drop.ItemName);
-            inventory.Save();
+            string label = ItemCatalog.NameOf(drop.ItemId) ?? "道具";
+            stats.AddItem(drop.ItemId, label);
             bag?.Refresh();
-            string label = string.IsNullOrEmpty(drop.ItemName) ? "道具" : drop.ItemName;
-            view.ShowText(origin + Vector3.up * 1.5f, "拾取：" + label,
-                new Color(0.75f, 0.95f, 1f));
-        });
+            view.ShowText(origin + Vector3.up * 1.5f, "拾取：" + label, new Color(0.75f, 0.95f, 1f));
+        }
+        inventory.Save();
+        PlayerPrefs.Save();
     }
 
     // ------------------------------------------------------------------
@@ -911,7 +936,8 @@ public class GameMapBootstrap : MonoBehaviour
 
         if (prompt != null)
         {
-            if (walker.Climbing)
+            if (canPickUp) prompt.text = "按住 Z 拾取";
+            else if (walker.Climbing)
             {
                 prompt.text = "↑ ↓ 攀爬    方向键 + 空格 跳离";
             }

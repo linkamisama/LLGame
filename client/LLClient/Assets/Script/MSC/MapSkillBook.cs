@@ -18,12 +18,19 @@ public static class MapSkillBook
     }
 
     [Serializable]
+    public class Requirement
+    {
+        public int id, level;
+    }
+
+    [Serializable]
     public class Entry : Rank
     {
         public int id, job, frames, fx, ball, hit;
         public string name;
         public Rank[] ranks;
-        public bool Active => fx > 0 && id % 10000 >= 1000;
+        public Requirement[] requirements;
+        public bool Active => fx > 0 && (id % 10000 >= 1000 || job >= 2100 && job <= 2112);
         public bool Offensive => fixedDamage > 0 || damage > 0 || ball != 0 || hit != 0;
         public bool CanPreview => Active || SkillActions.ActionsForSkill(id)?.Length > 0;
 
@@ -76,46 +83,31 @@ public static class MapSkillBook
         if (root != null && root.skills != null) all = root.skills;
     }
 
-    /// <summary>
-    /// 取出该职业可用的技能：先本职业，再按 111 → 110 → 100 → 0 往上补，
-    /// 补够 count 个为止（新手 job=0 就只有基础技能）。
-    /// </summary>
-    public static List<Entry> ForJob(int job, int count, bool includePassive = false)
+    // 技能只沿本分支回溯，止于一转。龙神 2210 的前置是 2200。
+    public static List<Entry> ForJob(int job)
     {
         EnsureLoaded();
         var result = new List<Entry>();
-        var seen = new HashSet<int>();
-        int current = job;
-        while (current >= 0)
-        {
-            for (int i = 0; i < all.Count && result.Count < count; i++)
-            {
-                var e = all[i];
-                if (e.job != current) continue;
-                if (!includePassive && !e.Active) continue;
-                if (seen.Add(e.id)) result.Add(e);
-            }
-            if (result.Count >= count) break;
-            current = ParentJob(current);
-        }
+        for (int current = job; IsPlayerJob(current); current = ParentJob(current))
+            result.AddRange(all.FindAll(e => e.job == current && !IsComboVariant(e.id)));
         return result;
     }
 
-    /// <summary>111 → 110 → 100 → 0（技能树是十进制分层）。</summary>
+    // 全力挥击、战神之舞的双重/三重重击是隐藏动作，不能单独加点。
+    private static bool IsComboVariant(int id) =>
+        id == 21110007 || id == 21110008 || id == 21120009 || id == 21120010;
+
     public static int ParentJob(int job)
     {
-        if (job <= 0) return -1;
-        if (job == 2200) return 2001;
-        if (job == 2001 || job % 1000 == 0) return -1;
-        if (job % 10 != 0) return job - 1;
-        if ((job / 10) % 10 != 0) return job - (job % 100);
-        return job / 1000 * 1000;
+        if (job % 100 == 0) return -1;
+        return job % 10 == 0 ? job - job % 100 : job - 1;
     }
 
     public static bool IsPlayerJob(int job)
     {
         EnsureLoaded();
-        return job >= 0 && job <= 2218 && job != 800 && job != 900 && all.Exists(e => e.job == job);
+        return job >= 100 && job <= 2218 && job != 800 && job != 900 &&
+            job % 1000 != 0 && job != 2001 && all.Exists(e => e.job == job);
     }
 
     public static IEnumerable<Entry> Entries

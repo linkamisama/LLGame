@@ -1,135 +1,104 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-/// <summary>
-/// 打怪掉的道具。和金币一样掉在地上、走近自动捡，捡起来飘「拾取：名字」并记账。
-///
-/// 注意：本项目的 WZ 导出里没有 Reward.wz（掉落表），Item 图集也没导，
-/// 所以「哪只怪掉什么」暂时按「怪物等级 → 道具价格上限」随机挑一个杂项道具，
-/// 图标用程序画的布袋。等 Reward.wz 补齐后把 DropTable 换成真实表即可。
-/// </summary>
-public class ItemDrop : MonoBehaviour
+/// <summary>金币和物品共用抛出、落地、拾取和过期逻辑。所有地形计算用 Unity 向上为正的像素。</summary>
+public sealed class ItemDrop : MonoBehaviour
 {
-    public int ItemId;
-    public string ItemName;
+    public int ItemId { get; private set; }
+    public int Amount { get; private set; }
+    private const float Flight = 0.48f;
+    private const float Ppu = GameMapView.PixelsPerUnit;
+    private static readonly Dictionary<int, Sprite> icons = new Dictionary<int, Sprite>();
+    private SpriteRenderer display;
+    private Vector3 start, ground, target;
+    private float born, collected;
+    private bool collecting;
+    private Sprite[] coins;
 
-    private const float PickupRadius = 38f;
-    private const float LifeSeconds = 60f;
-
-    private SpriteRenderer sr;
-    private Vector3 velocity;
-    private bool grounded;
-    private float bornAt;
-    private float bob;
-
-    private static Sprite pouchSprite;
-
-    public static ItemDrop Create(Transform parent, Vector3 worldPos, int itemId, string itemName,
-        int sortingOrder)
+    public static ItemDrop Create(GameMapView map, Vector3 feet, float offset, int id, int amount, int order)
     {
-        var go = new GameObject("ItemDrop_" + itemId);
-        go.transform.SetParent(parent, false);
-        go.transform.position = worldPos;
-        var drop = go.AddComponent<ItemDrop>();
-        drop.ItemId = itemId;
-        drop.ItemName = itemName;
-        drop.sr = go.AddComponent<SpriteRenderer>();
-        drop.sr.sprite = PouchSprite();
-        drop.sr.sortingOrder = sortingOrder;
-        drop.velocity = new Vector3(Random.Range(-0.45f, 0.45f), Random.Range(1.8f, 2.6f), 0f);
-        drop.bornAt = Time.time;
+        var obj = new GameObject("Drop_" + id);
+        obj.transform.SetParent(map.transform, false);
+        var drop = obj.AddComponent<ItemDrop>();
+        drop.ItemId = id;
+        drop.Amount = amount;
+        drop.born = Time.time;
+        drop.display = obj.AddComponent<SpriteRenderer>();
+        if (amount > 0)
+        {
+            drop.coins = MesosDrop.Frames(amount);
+            drop.display.sprite = drop.coins[0];
+        }
+        else
+        {
+            if (!icons.TryGetValue(id, out var icon) || icon == null)
+                icons[id] = icon = LoadIcon(id.ToString());
+            drop.display.sprite = icon;
+        }
+        drop.display.sortingOrder = order;
+        drop.start = obj.transform.position = feet + Vector3.up * 0.2f;
+        float x = feet.x * Ppu + offset, y = feet.y * Ppu;
+        // 不跨平台边缘掉到深坑；坡面按实际落点插值。
+        if (map.Footholds != null && map.Footholds.FindNear(x, y, 3f, 32f, out var segment))
+        {
+            x = Mathf.Clamp(x, segment.minX, segment.maxX);
+            y = segment.YAt(x);
+        }
+        else
+        {
+            x = feet.x * Ppu;
+            if (map.Footholds != null && map.Footholds.FindBelow(x, y, 400f, out var below))
+                y = below.YAt(x);
+        }
+        drop.ground = new Vector3(x / Ppu, y / Ppu, feet.z);
         return drop;
+    }
+
+    internal static Sprite LoadIcon(string name)
+    {
+        var texture = Resources.Load<Texture2D>("MSC/ItemIcon/" + name);
+        if (texture == null) return null;
+        var sprite = Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height),
+            new Vector2(0.5f, 0.5f), Ppu);
+        sprite.hideFlags = HideFlags.DontSave;
+        return sprite;
+    }
+
+    public float PickupDistance(Vector3 feet)
+    {
+        float age = Time.time - born;
+        if (collecting || age < Flight || age >= 120f) return float.MaxValue;
+        var delta = (feet - ground) * Ppu;
+        if (Mathf.Abs(delta.x) > 42 || Mathf.Abs(delta.y) > 32) return float.MaxValue;
+        return delta.sqrMagnitude;
+    }
+
+    public void Collect(Vector3 feet)
+    {
+        collecting = true;
+        collected = Time.time;
+        start = transform.position;
+        target = feet + Vector3.up * 0.42f;
     }
 
     private void Update()
     {
-        float dt = Time.deltaTime;
-        if (!grounded)
+        float age = Time.time - born;
+        if (collecting)
         {
-            velocity.y -= 9.5f * dt;
-            transform.position += velocity * dt;
-            if (velocity.y < 0f && transform.position.y <= GroundY() + 0.12f)
-            {
-                var p = transform.position;
-                p.y = GroundY() + 0.12f;
-                transform.position = p;
-                grounded = true;
-            }
+            float t = Mathf.Clamp01((Time.time - collected) / 0.16f);
+            transform.position = Vector3.Lerp(start, target, t);
+            display.color = new Color(1, 1, 1, 1 - t);
+            if (t >= 1) Destroy(gameObject);
+            return;
         }
-        else
-        {
-            bob += dt * 3.4f;
-            var p = transform.position;
-            p.y = GroundY() + 0.12f + Mathf.Abs(Mathf.Sin(bob)) * 0.05f;
-            transform.position = p;
-        }
-
-        if (Time.time - bornAt > LifeSeconds) Destroy(gameObject);
-    }
-
-    private float GroundY()
-    {
-        var view = GetComponentInParent<GameMapView>();
-        if (view == null || view.Footholds == null) return transform.position.y;
-        float wzX = transform.position.x * GameMapView.PixelsPerUnit;
-        FootholdMap.Segment seg;
-        if (view.Footholds.FindNear(wzX, -transform.position.y * GameMapView.PixelsPerUnit, 8f, 400f, out seg))
-            return -seg.YAt(Mathf.Clamp(wzX, seg.minX, seg.maxX)) / GameMapView.PixelsPerUnit;
-        return transform.position.y;
-    }
-
-    /// <summary>走近就捡起来。</summary>
-    public static void CollectAll(List<ItemDrop> drops, Vector3 playerWorld, System.Action<ItemDrop> onCollected)
-    {
-        for (int i = drops.Count - 1; i >= 0; i--)
-        {
-            var drop = drops[i];
-            if (drop == null) { drops.RemoveAt(i); continue; }
-            Vector2 delta = drop.transform.position - playerWorld;
-            if (delta.sqrMagnitude > PickupRadius * PickupRadius / (GameMapView.PixelsPerUnit * GameMapView.PixelsPerUnit))
-                continue;
-            if (onCollected != null) onCollected(drop);
-            Destroy(drop.gameObject);
-            drops.RemoveAt(i);
-        }
-    }
-
-    /// <summary>程序画一个 14×14 的布袋精灵。</summary>
-    private static Sprite PouchSprite()
-    {
-        if (pouchSprite != null) return pouchSprite;
-        const int size = 14;
-        var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
-        tex.filterMode = FilterMode.Point;
-        tex.wrapMode = TextureWrapMode.Clamp;
-        var clear = new Color(0f, 0f, 0f, 0f);
-        var body = new Color(0.55f, 0.36f, 0.16f, 1f);
-        var light = new Color(0.78f, 0.56f, 0.28f, 1f);
-        var tie = new Color(0.32f, 0.20f, 0.08f, 1f);
-        var pixels = new Color[size * size];
-        for (int y = 0; y < size; y++)
-        {
-            for (int x = 0; x < size; x++)
-            {
-                Color col = clear;
-                // 袋子本体：下面圆、上面收口
-                float dx = (x - 6.5f) / 5.2f;
-                float dy = (y - 5.0f) / 4.6f;
-                bool insideBody = dx * dx + dy * dy <= 1f && y <= 9 && y >= 1;
-                bool neck = Mathf.Abs(x - 6.5f) <= 1.6f && y > 9 && y <= 12;
-                if (insideBody) col = body;
-                if (insideBody && y >= 6 && x <= 6) col = light;   // 左上高光
-                if (neck) col = body;
-                if (y == 9 && Mathf.Abs(x - 6.5f) <= 2.6f) col = tie;
-                if (y >= 11 && Mathf.Abs(x - 6.5f) <= 2.2f) col = tie;
-                pixels[y * size + x] = col;
-            }
-        }
-        tex.SetPixels(pixels);
-        tex.Apply();
-        pouchSprite = Sprite.Create(tex, new Rect(0f, 0f, size, size), new Vector2(0.5f, 0.35f),
-            GameMapView.PixelsPerUnit);
-        pouchSprite.hideFlags = HideFlags.DontSave;
-        return pouchSprite;
+        if (age >= 120f) { Destroy(gameObject); return; }
+        if (coins != null) display.sprite = coins[(int)(age * 8) % coins.Length];
+        float progress = Mathf.Clamp01(age / Flight);
+        float height = Amount > 0 ? 0.10f : 0.18f;
+        float arc = 1.8f * progress * (1 - progress);
+        float bob = age > Flight ? 0.026f * Mathf.Sin((age - Flight) * 4f) : 0f;
+        transform.position = Vector3.Lerp(start, ground + Vector3.up * height, progress)
+            + Vector3.up * (arc + bob);
     }
 }

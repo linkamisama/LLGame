@@ -7,6 +7,7 @@ using UnityEngine;
 /// </summary>
 public static class ItemCatalog
 {
+    [System.Serializable]
     public class ItemInfo
     {
         public int id;
@@ -21,12 +22,23 @@ public static class ItemCatalog
     }
 
     private static Dictionary<int, ItemInfo> items;
-    private static List<ItemInfo> etcItems;
-    /// <summary>经典打怪掉落用的杂项道具（4000000~4000099：蜗牛壳/蘑菇盖/树枝…）。</summary>
-    private static List<ItemInfo> monsterDrops;
-    /// <summary>DropTable.json：怪物 id → 道具 id（用 WZ 名字匹配出来的）。</summary>
-    private static Dictionary<int, int> dropTable;
-    private static List<ItemInfo> equipDrops;
+    [System.Serializable]
+    private class Rewards
+    {
+        public int mob;
+        public int[] materials, consumables, equipment;
+    }
+
+    [System.Serializable]
+    private class DropTable
+    {
+        public float materialChance, consumableChance, equipmentChance;
+        public Rewards[] drops;
+        public ItemInfo[] extra;
+    }
+
+    private static DropTable table;
+    private static readonly Dictionary<int, Rewards> rewards = new Dictionary<int, Rewards>();
     private static bool loaded;
 
     public static bool TryGet(int id, out ItemInfo info)
@@ -41,74 +53,24 @@ public static class ItemCatalog
         return TryGet(id, out info) && !string.IsNullOrEmpty(info.name) ? info.name : null;
     }
 
-    /// <summary>
-    /// 某只怪掉什么：用怪物 id 做种子，在「价格上限」允许的杂项道具里稳定挑一个
-    /// （原版掉落表在 Reward.wz，这次导出没有，先这么代替，保证同类怪掉的东西一致）。
-    /// </summary>
-    /// <summary>
-    /// 某只怪掉什么：优先用 DropTable.json（按 WZ 名字匹配出来的真实对应），
-    /// 没有就退回「等级 → 价格上限」的规则。
-    /// </summary>
-    public static ItemInfo DropForMob(int mobId, int mobLevel)
+    // 只在怪物图鉴列出的候选中抽取；图鉴首项为该怪物的代表材料。
+    public static IEnumerable<int> RollDrops(int mobId)
     {
         EnsureLoaded();
-        int itemId;
-        if (dropTable.TryGetValue(mobId, out itemId) && itemId > 0)
-        {
-            ItemInfo info;
-            if (items.TryGetValue(itemId, out info)) return info;
-        }
-        return EtcForMob(mobId, mobLevel);
+        if (!rewards.TryGetValue(mobId, out var pool)) yield break;
+        int material = Roll(pool.materials, table.materialChance, true);
+        int consume = Roll(pool.consumables, table.consumableChance);
+        int equip = Roll(pool.equipment, table.equipmentChance);
+        if (material > 0) yield return material;
+        if (consume > 0) yield return consume;
+        if (equip > 0 && HasArt(equip)) yield return equip;
     }
 
-    /// <summary>按需求等级挑一件能掉落的装备（换装用）。</summary>
-    public static ItemInfo DropEquipment(int mobId, int mobLevel)
+    private static int Roll(int[] pool, float chance, bool preferFirst = false)
     {
-        EnsureLoaded();
-        if (equipDrops.Count == 0) return null;
-        int maxReq = Mathf.Max(1, mobLevel) + 3;
-        int hi = equipDrops.Count;
-        int lo = 0;
-        while (lo < hi)
-        {
-            int mid = (lo + hi) / 2;
-            if (equipDrops[mid].reqLevel <= maxReq) lo = mid + 1;
-            else hi = mid;
-        }
-        if (lo == 0) return null;
-
-        // 挑到没有纸娃娃素材的会穿上隐形，所以这里逐个试几个（HasArt 只在掉落时查，很便宜）
-        uint seed = unchecked((uint)mobId * 2246822519u);
-        for (int attempt = 0; attempt < 6; attempt++)
-        {
-            var info = equipDrops[(int)((seed + (uint)attempt * 7919u) % (uint)lo)];
-            if (HasArt(info.id)) return info;
-        }
-        return null;
-    }
-
-    public static ItemInfo EtcForMob(int mobId, int mobLevel)
-    {
-        EnsureLoaded();
-        var pool = monsterDrops != null && monsterDrops.Count > 0 ? monsterDrops : etcItems;
-        if (pool.Count == 0) return null;
-
-        // 等级越高能掉的越贵（价格当稀有度用）
-        int maxPrice = 5 + Mathf.Max(1, mobLevel) * 4;
-        int hi = pool.Count;
-        int lo = 0;
-        while (lo < hi)
-        {
-            int mid = (lo + hi) / 2;
-            if (pool[mid].price <= maxPrice) lo = mid + 1;
-            else hi = mid;
-        }
-        int count = Mathf.Max(1, lo);
-        // 取「能掉的最贵那一半」：便宜货留给低级怪，高级怪掉贵一点的
-        int start = count / 2;
-        int span = Mathf.Max(1, count - start);
-        uint seed = unchecked((uint)mobId * 2654435761u);
-        return pool[start + (int)(seed % (uint)span)];
+        if (pool == null || pool.Length == 0 || Random.value >= chance) return 0;
+        if (preferFirst && Random.value < 0.8f) return pool[0];
+        return pool[Random.Range(0, pool.Length)];
     }
 
     private static void EnsureLoaded()
@@ -116,11 +78,6 @@ public static class ItemCatalog
         if (loaded) return;
         loaded = true;
         items = new Dictionary<int, ItemInfo>();
-        etcItems = new List<ItemInfo>();
-        monsterDrops = new List<ItemInfo>();
-        equipDrops = new List<ItemInfo>();
-        dropTable = new Dictionary<int, int>();
-
         var asset = Resources.Load<TextAsset>("MSC/ItemStats");
         if (asset == null)
         {
@@ -162,25 +119,7 @@ public static class ItemCatalog
                 jmp = Num(node, "jmp"),
             };
             items[id] = info;
-            if (info.slot == "Etc" && info.price > 0)
-            {
-                etcItems.Add(info);
-                if (id >= 4000000 && id < 4000100) monsterDrops.Add(info);
-            }
-            else if (IsEquipSlot(info.slot) &&
-                     (info.pad > 0 || info.pdd > 0 || info.mad > 0 ||
-                      info.spd > 0 || info.jmp > 0 ||
-                      info.str > 0 || info.dex > 0 || info.intStat > 0 || info.luk > 0))
-            {
-                equipDrops.Add(info);
-            }
         }
-
-        // 价格升序：掉落按「怪物等级 → 可掉价格」二分
-        etcItems.Sort((a, b) => a.price.CompareTo(b.price));
-        monsterDrops.Sort((a, b) => a.price.CompareTo(b.price));
-        equipDrops.Sort((a, b) => a.reqLevel.CompareTo(b.reqLevel));
-
         LoadDropTable();
     }
 
@@ -190,7 +129,13 @@ public static class ItemCatalog
         if (itemId <= 0) return false;
         var book = CharacterActionBook.Instance;
         if (book.Get(itemId, "stand1", 0) == null && book.Get(itemId, "stand2", 0) == null &&
-            book.Get(itemId, "walk1", 0) == null && book.Get(itemId, "walk2", 0) == null) return false;
+            book.Get(itemId, "walk1", 0) == null && book.Get(itemId, "walk2", 0) == null)
+        {
+            // 拳套和指套有仅在攻击时显示的款式。
+            int type = itemId / 10000;
+            string attack = type == 147 ? "swingO1" : type == 148 ? "swingT2" : null;
+            if (attack == null || book.Get(itemId, attack, 0) == null) return false;
+        }
 
         ItemInfo info;
         if (TryGet(itemId, out info) && !string.IsNullOrEmpty(info.slot))
@@ -233,29 +178,15 @@ public static class ItemCatalog
                slot == "Cape" || slot == "Ring" || slot == "Accessory";
     }
 
-    /// <summary>DropTable.json：{"drops":{"<mobId>":{"item":id,...}}}，用 WZ 名字匹配出来的。</summary>
     private static void LoadDropTable()
     {
         var asset = Resources.Load<TextAsset>("MSC/DropTable");
         if (asset == null) return;
-        var root = MiniJson.Parse(asset.text) as Dictionary<string, object>;
-        if (root == null) return;
-        object dropsRaw;
-        if (!root.TryGetValue("drops", out dropsRaw)) return;
-        var drops = dropsRaw as Dictionary<string, object>;
-        if (drops == null) return;
-
-        foreach (var pair in drops)
-        {
-            int mobId;
-            if (!int.TryParse(pair.Key, out mobId)) continue;
-            var node = pair.Value as Dictionary<string, object>;
-            if (node == null) continue;
-            object itemRaw;
-            if (!node.TryGetValue("item", out itemRaw)) continue;
-            int itemId = itemRaw is long l ? (int)l : (itemRaw is double d ? Mathf.RoundToInt((float)d) : 0);
-            if (itemId > 0) dropTable[mobId] = itemId;
-        }
+        table = JsonUtility.FromJson<DropTable>(asset.text);
+        if (table?.drops == null) return;
+        foreach (var pool in table.drops) rewards[pool.mob] = pool;
+        if (table.extra != null)
+            foreach (var info in table.extra) items[info.id] = info;
     }
 
     private static string Str(Dictionary<string, object> node, string key)

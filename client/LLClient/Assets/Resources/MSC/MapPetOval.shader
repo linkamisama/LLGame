@@ -16,8 +16,8 @@ Shader "Hidden/LLClient/MapPetOval"
             fixed4 frag(v2f_img i) : SV_Target
             {
                 float d = length((i.uv - 0.5) / _RadiusUV);
-                float edge = max(fwidth(d), 0.0001);
-                float opacity = saturate((1.0 - d) / edge + 0.5);
+                // 从半径的 80% 开始渐隐，边缘用预乘 alpha 混合到桌面。
+                float opacity = 1.0 - smoothstep(0.8, 1.0, d);
                 return fixed4(tex2D(_MainTex, i.uv).rgb * opacity, opacity);
             }
             ENDCG

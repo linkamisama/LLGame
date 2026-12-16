@@ -345,8 +345,8 @@ MonoBehaviour:
   uiRoot: {fileID: 1208435715}
   entryMapId: 100000000
   entryMapZoom: 1
-  mapWindowWidth: 1200
-  mapWindowHeight: 800
+  mapWindowWidth: 600
+  mapWindowHeight: 400
 --- !u!1001 &1208435714
 PrefabInstance:
   m_ObjectHideFlags: 0

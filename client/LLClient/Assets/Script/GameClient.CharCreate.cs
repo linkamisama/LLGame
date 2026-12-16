@@ -172,7 +172,8 @@ public partial class GameClient
     {
         if (charCreatePanel == null) return;
         charDraftLook.SetDefault(false);
-        charDraftStats.Reset();
+        charDraftStats.StartAtTen(JobCatalog.FirstJobs[0]);
+        charDraftLook.weaponId = JobCatalog.InitialWeapon(charDraftStats.job);
         for (int i = 0; i < 6; i++)
             charSlotIndices[i] = 0;
         if (charFemaleToggle != null)
@@ -311,6 +312,7 @@ public partial class GameClient
             charSlotValueTexts[s].text = AppearanceName(s);
         }
 
+        if (jobValue != null) jobValue.text = MapSkillUI.JobName(charDraftStats.job);
         if (genderValue != null) genderValue.text = charDraftLook.female ? "女" : "男";
         if (charCreateStatusText != null)
             charCreateStatusText.text = choosingAppearance
@@ -332,6 +334,18 @@ public partial class GameClient
             + "  LUK " + stats.luk;
     }
 
+    private void ChooseFirstJob(int step)
+    {
+        if (pendingCreateProfile != null) return;
+        var jobs = JobCatalog.FirstJobs;
+        int index = Array.IndexOf(jobs, charDraftStats.job);
+        int job = jobs[(index + step + jobs.Length) % jobs.Length];
+        charDraftStats.StartAtTen(job);
+        charDraftLook.weaponId = JobCatalog.InitialWeapon(job);
+        SyncSlotIndicesFromLook();
+        RefreshCharCreateUi();
+    }
+
     private void CycleCharSlot(int slot, int dir)
     {
         var opts = MakeCharCatalog.Instance.GetOptions(charDraftLook.female, slot);
@@ -345,6 +359,7 @@ public partial class GameClient
     {
         charDraftLook.female = female;
         charDraftLook.SetDefault(female);
+        charDraftLook.weaponId = JobCatalog.InitialWeapon(charDraftStats.job);
         for (int s = 0; s < 6; s++) charSlotIndices[s] = 0;
         RefreshCharCreateUi();
     }
@@ -674,7 +689,7 @@ public partial class GameClient
 }
 
 /// <summary>
-/// 角色基础属性。初始值参考 MapleStory 新角色：Lv.1 / HP50 / MP10 / 四维4。
+/// 兼容旧档的基础属性。新建角色通过 StartAtTen 设置职业和初始值。
 /// 与纸娃娃外观一起写进账号角色档案。
 /// </summary>
 [Serializable]
@@ -693,6 +708,24 @@ public class CharacterStats
     public int ap = 0;
     public int job = 0;
     public int fame = 0;
+
+    public void StartAtTen(int firstJob)
+    {
+        Reset();
+        job = firstJob;
+        level = 10;
+        // 25 点初始属性，加上 9 次升级的 45 点。按职业分配主副属性。
+        switch (JobCatalog.Family(job))
+        {
+            case 2: intStat = 49; luk = 13; maxHp = 140; maxMp = 250; break;
+            case 3: dex = 52; str = 10; maxHp = 200; maxMp = 110; break;
+            case 4: luk = 37; dex = 25; maxHp = 200; maxMp = 110; break;
+            case 5: str = 42; dex = 20; maxHp = 240; maxMp = 100; break;
+            default: str = 42; dex = 20; maxHp = 300; maxMp = 60; break;
+        }
+        hp = maxHp;
+        mp = maxMp;
+    }
 
     public void Reset()
     {
@@ -732,7 +765,7 @@ public class CharacterStats
         if (job < 0) job = 0;
         if (ap > 1000) ap = 1000;
         // 保留服务器返回的转职编号，技能树按完整职业编号查找。
-        if (job > 100 && !MapSkillBook.IsPlayerJob(job)) job = 0;
+        if (job > 100 && job != 1000 && job != 2000 && job != 2001 && !MapSkillBook.IsPlayerJob(job)) job = 0;
         if (fame < 0) fame = 0;
         if (fame > 1000) fame = 1000;
     }

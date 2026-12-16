@@ -103,7 +103,12 @@ def read_skill_numbers(wzroot, wanted):
                     "time": pick("time") or 0,
                 }
             out[sid] = rank(max_level)
-            if len(set(levels)) > 1 and int(sid) % 10000 >= 1000:
+            req = [{"id": int(key[4:]), "level": as_int(value)}
+                   for key, value in fields.items() if key.startswith("req/") and key[4:].isdigit()]
+            if req:
+                out[sid]["requirements"] = req
+            # 战神连招使用低位编号，仍有逐级 MP、伤害和动作。
+            if len(set(levels)) > 1 and (int(sid) % 10000 >= 1000 or int(sid) // 10000 in (2100, 2110, 2111, 2112)):
                 out[sid]["ranks"] = [rank(n) for n in sorted(set(levels)) if 0 < n <= max_level]
     return out
 

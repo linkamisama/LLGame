@@ -61,7 +61,6 @@ public class GameMapView : MonoBehaviour
 
     private readonly List<MapActor> actors = new List<MapActor>();
     private readonly List<MapActor> npcs = new List<MapActor>();
-    private readonly List<MesosDrop> drops = new List<MesosDrop>();
     private readonly List<ItemDrop> itemDrops = new List<ItemDrop>();
     private MapDamagePopup popups;
 
@@ -78,16 +77,25 @@ public class GameMapView : MonoBehaviour
         popups.Show(worldPos, text, color);
     }
 
-    /// <summary>捡脚下的金币，返回捡到的总额（onCollected 会逐枚回调）。</summary>
-    public int CollectMesos(Vector3 playerWorld, System.Action<int> onCollected)
+    public ItemDrop NearbyDrop(Vector3 feet, bool collect)
     {
-        return MesosDrop.CollectAll(drops, playerWorld, onCollected);
-    }
-
-    /// <summary>捡脚下的道具。</summary>
-    public void CollectItems(Vector3 playerWorld, System.Action<ItemDrop> onCollected)
-    {
-        ItemDrop.CollectAll(itemDrops, playerWorld, onCollected);
+        int closest = -1;
+        float distance = float.MaxValue;
+        for (int i = 0; i < itemDrops.Count; ++i)
+        {
+            var drop = itemDrops[i];
+            if (drop == null) { itemDrops.RemoveAt(i--); continue; }
+            float d = drop.PickupDistance(feet);
+            if (d < distance) { closest = i; distance = d; }
+        }
+        if (closest < 0) return null;
+        var result = itemDrops[closest];
+        if (collect)
+        {
+            itemDrops.RemoveAt(closest);
+            result.Collect(feet);
+        }
+        return result;
     }
 
     public void ShowDamage(Vector3 worldPos, int amount, bool incoming = false)
@@ -116,41 +124,20 @@ public class GameMapView : MonoBehaviour
         // 原版 drop depth：29999 + (layer*3000-group)*10，跟着怪物所在的 foothold 走
         int dropOrder = ActorOrderAt(actor.MapX, actor.MapY, 7);
 
-        // 掉金币：按怪物等级估（原版掉落表在 Reward.wz，这次没导出）
         int amount = Mathf.Max(1, Mathf.RoundToInt(level * 2.2f + Random.Range(0, level + 2)));
-        var drop = MesosDrop.Create(transform, actor.transform.position, amount, dropOrder);
-        drops.Add(drop);
-
-        // 掉道具：35% 概率，用 DropTable.json（按 WZ 名字匹配出来的真实掉落）
-        if (Random.value < 0.35f)
+        var ids = new List<int> { 0 };
+        ids.AddRange(ItemCatalog.RollDrops(MobIdOf(actor)));
+        for (int i = 0; i < ids.Count; i++)
         {
-            var info = ItemCatalog.DropForMob(MobIdOf(actor), level);
-            if (info != null)
-            {
-                var itemDrop = ItemDrop.Create(transform,
-                    actor.transform.position + new Vector3(0.25f, 0.1f, 0f),
-                    info.id, info.name, dropOrder);
-                itemDrops.Add(itemDrop);
-            }
-        }
-
-        // 6% 概率掉装备（给背包/换装用）
-        if (Random.value < 0.06f)
-        {
-            var gear = ItemCatalog.DropEquipment(MobIdOf(actor), level);
-            if (gear != null)
-            {
-                var gearDrop = ItemDrop.Create(transform,
-                    actor.transform.position + new Vector3(-0.25f, 0.12f, 0f),
-                    gear.id, gear.name, dropOrder);
-                itemDrops.Add(gearDrop);
-            }
+            float offset = (i - (ids.Count - 1) * 0.5f) * 28f;
+            itemDrops.Add(ItemDrop.Create(this, actor.transform.position, offset, ids[i],
+                ids[i] == 0 ? amount : 0, dropOrder));
         }
 
         if (onActorKilled != null) onActorKilled(actor);
     }
 
-    /// <summary>怪物 id 转成整数（掉落表用怪物 id 做种子）。</summary>
+    /// <summary>图鉴使用不带前导零的怪物编号。</summary>
     private static int MobIdOf(MapActor actor)
     {
         int id;
@@ -262,7 +249,6 @@ public class GameMapView : MonoBehaviour
         parallaxRate.Clear();
         actors.Clear();
         npcs.Clear();
-        drops.Clear();
         itemDrops.Clear();
         popups = null;
         SpriteCount = 0;

@@ -12,6 +12,30 @@ using System.Collections.Generic;
 /// </summary>
 public static class JobCatalog
 {
+    public static readonly int[] FirstJobs = { 100, 200, 300, 400, 500, 1100, 1200, 1300, 1400, 1500, 2100, 2200 };
+
+    public static int Family(int job)
+    {
+        if (job >= 2200 && job <= 2218) return 2;
+        if (job >= 2100 && job <= 2112) return 1;
+        return job % 1000 / 100;
+    }
+
+    // 对应 ItemStats 中已导出、有角色动作且等级要求不超过 10 的武器。
+    public static int InitialWeapon(int job)
+    {
+        if (job == 2100) return 1442077;
+        if (job == 1400) return 1472000;
+        switch (Family(job))
+        {
+            case 2: return 1372005;
+            case 3: return 1452002;
+            case 4: return 1332007;
+            case 5: return 1482000;
+            default: return WeaponSword;
+        }
+    }
+
     public enum Group
     {
         All = 0,
