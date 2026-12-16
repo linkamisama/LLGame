@@ -7,7 +7,7 @@
 
 只导需要显示的：
     - 杂项道具 4000000~4000099（打怪掉落池）
-    - 需求等级 <= 30 的装备（换装/背包用）
+    - 装备表的所有部位（换装/背包用）
 
 用法（在 Assets/Editor 下）：
     python export_item_icon.py
@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from export_map import parse_sprite_asset, page_index  # noqa: E402
 
 EQUIP_SLOTS = ("Weapon", "Cap", "Coat", "Longcoat", "Pants", "Shoes",
-               "Glove", "Shield", "Cape")
+               "Glove", "Shield", "Cape", "Accessory", "Ring")
 
 
 def crop_icon(img, rec, out_path):
@@ -61,8 +61,7 @@ def main():
                 if 4000000 <= iid < 4000100:
                     wanted.add(iid)
             elif slot in EQUIP_SLOTS:
-                if (info.get("pad") or info.get("pdd") or info.get("mad") or 0) > 0:
-                    wanted.add(iid)
+                wanted.add(iid)
     if not wanted:
         print("没有要导的图标（先跑 export_item.py 生成 ItemStats.json）")
         return

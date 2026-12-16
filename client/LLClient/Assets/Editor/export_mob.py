@@ -59,13 +59,9 @@ def read_mob_stats(path):
 
 
 def parse_mob_asset(path: Path):
-    """解析 Mob 图集 asset，返回 {name: (pageBits,x,y,w,h,px,py)}。
-
-    布局和 Npc/Tile/Obj 一致，直接用 export_map.parse_sprite_asset
-    （那里已经过滤了「图集头记录 Npc/0100100」和解析错位产生的垃圾帧）。
-    """
-    from export_map import parse_sprite_asset
-    return parse_sprite_asset(path)
+    """Mob 与角色使用相同的三张表，动作帧可以复用图块并单独指定 pivot。"""
+    from export_all_items import wearable_frames
+    return wearable_frames(path)
 
 
 def main():

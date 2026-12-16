@@ -22,7 +22,10 @@ param(
     [string]$KeyPath = (Join-Path $HOME ".ssh\id_llgame"),
     [switch]$SkipLocalBuild,
     [switch]$SkipRestart,
-    [switch]$Bootstrap
+    [switch]$Bootstrap,
+    [string]$RegisterClientVersion,
+    [string]$ReleaseNotes = "",
+    [switch]$ForceClientUpdate
 )
 
 $ErrorActionPreference = "Stop"
@@ -102,6 +105,35 @@ Write-Host "LLGame 服务端编译部署" -ForegroundColor White
 Write-Host "  目标: $sshTarget" -ForegroundColor DarkGray
 Write-Host "  远程: $RemoteDir" -ForegroundColor DarkGray
 Write-Host "  服务: $ServiceName (端口 $GamePort)" -ForegroundColor DarkGray
+
+# 只登记已发布的 Windows 客户端，不重启服务。默认部署流程保持原配置。
+if ($RegisterClientVersion) {
+    if ($RegisterClientVersion -notmatch '^\d+\.\d+\.\d+$' -or $RemoteDir -ne '/opt/LLGame') {
+        throw 'Invalid version or release directory'
+    }
+    if ($ReleaseNotes -match '[|\r\n]' -or $ReleaseNotes.Length -gt 500) { throw 'Invalid release notes' }
+    $tag = "v$RegisterClientVersion"
+    $name = "LLClient_" + $tag + "_win64.zip"
+    $url = "https://github.com/linkamisama/LLGame/releases/download/$tag/$name"
+    $release = Invoke-RestMethod "https://api.github.com/repos/linkamisama/LLGame/releases/tags/$tag" -TimeoutSec 20
+    $asset = @($release.assets | Where-Object { $_.browser_download_url -ceq $url -and $_.state -eq 'uploaded' })
+    if ($release.draft -or $release.prerelease -or $asset.Count -ne 1) { throw 'Missing public Windows release' }
+    $package = Join-Path $repoRoot "ReleaseBuild\$name"
+    $hash = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash
+    if ($asset[0].digest -ne "sha256:$hash") { throw 'Release hash mismatch' }
+    $flag = [int]$ForceClientUpdate.IsPresent
+    $record = "$RegisterClientVersion|$url|$ReleaseNotes|$flag"
+    $id = [Guid]::NewGuid().ToString('N')
+    $cmd = "set -e; cd /opt/LLGame; sudo -n tee update.txt.$id >/dev/null; " +
+        "test -s update.txt.$id; sudo -n chmod 644 update.txt.$id; " +
+        "if test -f update.txt; then sudo -n cp -p update.txt update.txt.prev.$id; fi; " +
+        "sudo -n mv -f update.txt.$id update.txt; cat update.txt"
+    $OutputEncoding = [Text.UTF8Encoding]::new($false)
+    $saved = $record | & $sshExe @sshArgs $sshTarget $cmd
+    if ($LASTEXITCODE -ne 0 -or $saved -cne $record) { throw 'Version registration failed or could not be confirmed' }
+    Write-Ok "Registered $tag, sha256 $hash, backup update.txt.prev.$id"
+    return
+}
 
 # 1. 本地编译检查：先在本机把 C++ 编一遍，避免把语法错误传上去。
 if (-not $SkipLocalBuild) {

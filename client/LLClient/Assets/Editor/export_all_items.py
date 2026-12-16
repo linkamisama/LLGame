@@ -89,7 +89,7 @@ def build_item(folder: str, item_id: int):
              if folder == "Body" else ec.base.ASSET_ROOT / folder / f"{id8}.asset")
     if not asset.is_file():
         return None
-    raw = wearable_frames(asset) if folder in ("Cap", "Glove", "Accessory") else ec.base.parse_asset(asset)
+    raw = wearable_frames(asset) if folder in ("Cap", "Glove", "Accessory", "Weapon") else ec.base.parse_asset(asset)
 
     # 同一图块常被多个动作引用，WZ 只在原始路径保存挂点。
     vectors = ec.base.vector_book(folder, item_id)
@@ -104,7 +104,9 @@ def build_item(folder: str, item_id: int):
                     break
     by_action = defaultdict(lambda: defaultdict(dict))
     for name, vals in raw.items():
-        parsed = ec.split_action_frame(name)
+        # 静态面饰仅提供 default/default，没有编号帧。
+        parsed = (("stand1", "0", "default") if folder == "Accessory" and name == "default/default"
+                  else ec.split_action_frame(name))
         if not parsed:
             continue
         action, frame, role = parsed

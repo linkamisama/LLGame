@@ -1,11 +1,11 @@
 #pragma once
 
 #include <cstdint>
+#include <chrono>
 #include <ctime>
 #include <random>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
 
 #include "account_store.h"
 #include "dispatcher.h"
@@ -77,8 +77,7 @@ private:
     int wait_max_ = 300;
 
     // ---- 客户端版本推送 ----
-    // 发版时只改 update.txt（默认 server 工作目录下），服务端按 mtime 热加载，
-    // 不用重启进程。登录成功和心跳各推一次，在线玩家一分钟内就能收到。
+    // 独立于登录和心跳轮询版本，所有连接共用一份快照。
     struct UpdateInfo {
         std::string version;   // 最新版本号，空 = 没登记
         std::string url;       // win64 zip 直链
@@ -91,9 +90,8 @@ private:
 
     UpdateInfo update_;
     std::string update_file_;
-    std::time_t update_file_mtime_ = 0;
-    std::int64_t last_push_at_ = 0;                       // 上次广播版本的时间
-    std::unordered_set<std::uint32_t> pushed_uids_;       // 已经推过的 uid
+    std::chrono::steady_clock::time_point next_version_check_{};
+    std::string version_body() const;
 };
 
 }  // namespace net

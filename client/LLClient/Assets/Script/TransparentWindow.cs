@@ -44,6 +44,34 @@ public class TransparentWindow : MonoBehaviour
 
     IntPtr hwnd;
     bool clickThrough;
+    bool mapPet;
+    int previousWidth, previousHeight;
+
+    public void SetMapMode(bool pet, int width, int height)
+    {
+#if !UNITY_EDITOR && UNITY_STANDALONE_WIN
+        EndDrag();
+        bool switching = pet != mapPet;
+        if (hwnd == IntPtr.Zero) ApplyWindow();
+        if (pet && !mapPet && hwnd != IntPtr.Zero && GetWindowRect(hwnd, out RectNative rect))
+        {
+            previousWidth = rect.right - rect.left;
+            previousHeight = rect.bottom - rect.top;
+        }
+        if (!pet && mapPet && previousWidth > 0 && previousHeight > 0)
+        {
+            width = previousWidth;
+            height = previousHeight;
+        }
+        mapPet = pet;
+        clickThroughEmpty = pet;
+        SetClickThrough(false);
+        // 首次进地图只切换鼠标穿透。Resize 使用外框尺寸，不能再传入客户区尺寸。
+        if (!switching) return;
+        SetFrameless(pet);
+        Resize(pet ? 196 : width, pet ? 216 : height);
+#endif
+    }
     bool panelsPrepared;
     bool frameless;
     bool dragging;
@@ -290,7 +318,7 @@ public class TransparentWindow : MonoBehaviour
         bool inside;
         bool overUi = IsPointerOverUi(out inside);
         // 在边框上时不要穿透，否则拖不动、拉不了大小
-        SetClickThrough(inside && !overUi);
+        SetClickThrough(mapPet ? !overUi : inside && !overUi);
     }
 
     void SetClickThrough(bool value)
@@ -319,6 +347,7 @@ public class TransparentWindow : MonoBehaviour
 
         float x = screen.x * (Screen.width / (float)client.right);
         float y = Screen.height - screen.y * (Screen.height / (float)client.bottom);
+        if (mapPet) return MapPetWindow.Contains(new Vector2(x, y));
         var data = new PointerEventData(EventSystem.current)
         {
             position = new Vector2(x, y)

@@ -1,34 +1,34 @@
 using UnityEngine;
 
-/// <summary>
-/// 「初始玩家进游戏 → 进射手村地图」。
-///
-/// 登录/创角成功（ShowPet）之后，把当前的纸娃娃角色放进 entryMapId 这张图
-/// （默认 100000000 射手村），出生点用地图数据里 pt=0 的传送门坐标。
-/// 地图是运行时用 GameMapBootstrap 搭出来的独立 Canvas，宠物/聊天面板先隐藏；
-/// 地图右上角的「回桌宠」按钮回到原来的桌宠态，桌宠双击照样能开聊天。
-///
-/// 不想在地图上花时间时，Inspector 里把 enterMapOnLogin 关掉即可退回旧流程。
-/// </summary>
+/// <summary>桌宠和世界共用一个地图实例、角色以及在线连接。</summary>
 public partial class GameClient
 {
-    [Header("进游戏（横版地图）")]
-    [Tooltip("登录/创角成功后直接进地图（射手村）。关掉则保持原来的「登录后先显示桌宠」。")]
-    public bool enterMapOnLogin = true;
-
-    [Tooltip("进游戏的地图 ID，默认 100000000 = 射手村。")]
+    [Header("进入游戏")]
+    [Tooltip("没有存档位置时使用的出生地图")]
     public int entryMapId = 100000000;
 
     [Range(0.5f, 2f)]
     public float entryMapZoom = 1f;
 
-    /// <summary>进游戏时的窗口尺寸（Windows 独立包才会真的改窗口）。</summary>
-    public int mapWindowWidth = 960;
-    public int mapWindowHeight = 600;
+    /// <summary>登录、创角和世界模式共用的初始客户区尺寸。用户调整后保持原尺寸。</summary>
+    public int mapWindowWidth = 1200;
+    public int mapWindowHeight = 800;
+
+    private void ApplyStartupResolution()
+    {
+#if !UNITY_EDITOR && UNITY_STANDALONE_WIN
+        if (Screen.fullScreenMode != FullScreenMode.Windowed ||
+            Screen.width != mapWindowWidth || Screen.height != mapWindowHeight)
+            Screen.SetResolution(mapWindowWidth, mapWindowHeight, FullScreenMode.Windowed);
+#endif
+    }
 
     private GameMapBootstrap mapMode;
     private Vector2? loginPosition;
     internal string MapName => playerName;
+    internal string MapInventoryKey => "MSC.Bag.v1." + host + "." +
+        (string.IsNullOrEmpty(playerUid) || playerUid == "0" || playerUid == "?"
+            ? "account." + pendingAuthAccount : "uid." + playerUid);
 
     public bool InMapMode => mapMode != null && mapMode.gameObject.activeSelf;
 
@@ -49,8 +49,6 @@ public partial class GameClient
             mapMode.zoom = entryMapZoom;
             mapMode.resumePosition = loginPosition;
             mapMode.client = this;
-            mapMode.showExitButton = true;
-            mapMode.onExitRequested = ExitMapMode;
         }
         else
         {
@@ -67,48 +65,20 @@ public partial class GameClient
 
         if (petPanel != null) petPanel.SetActive(false);
         if (chatPanel != null) chatPanel.SetActive(false);
-        ApplyMapWindow();
+        ApplyMapWindow(false);
+        if (IsUpdatePanelOpen()) mapMode.SetUpdateBlocked(true);
         Append("[系统] 进入地图 " + entryMapId);
         if (saveLoop == null) saveLoop = StartCoroutine(SaveLoop());
     }
 
-    private void ExitMapMode()
+    internal void ApplyMapWindow(bool pet)
     {
-        FlushProgressSave(true);
-        if (mapMode != null) mapMode.gameObject.SetActive(false);
 #if !UNITY_EDITOR && UNITY_STANDALONE_WIN
-        TransparentWindow tw = FindObjectOfType<TransparentWindow>();
-        if (tw != null) tw.clickThroughEmpty = true;
+        var window = FindObjectOfType<TransparentWindow>();
+        if (window != null)
+            window.SetMapMode(pet, mapWindowWidth, mapWindowHeight);
 #endif
-        if (petPanel != null && petPanel.activeSelf == false && loggedIn)
-        {
-            petPanel.SetActive(true);
-            ApplyPetCharacter();
-            SetWindowMode(true, false);
-            OnEnterPetMode?.Invoke();
-        }
-        else if (petPanel == null && chatPanel != null)
-        {
-            // 老 prefab 没有桌宠节点：退回「登录后直接进聊天」的旧行为
-            chatPanel.SetActive(true);
-        }
-    }
-
-    /// <summary>地图窗口：比桌宠大、带边框（可拖边缘改大小）。</summary>
-    private void ApplyMapWindow()
-    {
-        // 不动 GameClient 自己的 canvasScaler：桌宠/聊天是按 360×400 排的，
-        // 改了它回到桌宠时在编辑器里就错位了。地图有自己的 Canvas 与 CanvasScaler。
-#if !UNITY_EDITOR && UNITY_STANDALONE_WIN
-        TransparentWindow tw = FindObjectOfType<TransparentWindow>();
-        if (tw != null)
-        {
-            // 地图要能点、能用键盘：关掉「空白处穿透到桌面」，否则整屏地图会被当成空白。
-            tw.clickThroughEmpty = false;
-            tw.SetFrameless(false);
-            tw.Resize(mapWindowWidth, mapWindowHeight, false);
-        }
-#endif
+        if (pet) OnEnterPetMode?.Invoke();
     }
 
     /// <summary>换装/角色数据更新后刷新地图里的角色。</summary>
@@ -116,14 +86,6 @@ public partial class GameClient
     {
         if (mapMode != null && mapMode.gameObject.activeSelf)
             mapMode.RefreshLook(currentCharLook);
-    }
-
-    /// <summary>右键菜单「进入游戏」：收起菜单后再进地图（菜单会先缩回宠物窗口）。</summary>
-    private void EnterGameFromMenu()
-    {
-        CancelPetRightClickMenu();
-        if (petMenu != null) petMenu.SetActive(false);
-        EnterMapMode();
     }
 
     // ---------------------------------------------------------------- 进度回写

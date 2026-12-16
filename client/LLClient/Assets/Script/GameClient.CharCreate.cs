@@ -208,9 +208,10 @@ public partial class GameClient
         if (chatPanel != null) chatPanel.SetActive(false);
         if (petPanel != null) petPanel.SetActive(false);
         charCreatePanel.SetActive(true);
-        SetWindowMode(false, true);
 
         InitCharCreateState();
+        SetAppearanceStep(false);
+        FitAccountScene();
         // 没有旧档时用账号名做默认角色名，玩家可以直接改。
         if (charNameInput != null && string.IsNullOrEmpty(charNameInput.text) && !string.IsNullOrEmpty(name))
             charNameInput.text = name;
@@ -307,11 +308,13 @@ public partial class GameClient
         for (int s = 0; s < 6; s++)
         {
             if (charSlotValueTexts[s] == null) continue;
-            charSlotValueTexts[s].text = MakeCharCatalog.SlotLabels[s] + " " + charDraftLook.GetSlot(s);
+            charSlotValueTexts[s].text = AppearanceName(s);
         }
 
+        if (genderValue != null) genderValue.text = charDraftLook.female ? "女" : "男";
         if (charCreateStatusText != null)
-            charCreateStatusText.text = "创建角色 · " + FormatStats(charDraftStats);
+            charCreateStatusText.text = choosingAppearance
+                ? charNameInput.text.Trim() + "    " + FormatStats(charDraftStats) : "角色名称需为 2 至 12 个字符";
 
         if (charCreateErrorText != null)
             charCreateErrorText.text = "";
@@ -348,6 +351,11 @@ public partial class GameClient
 
     private void OnCharCreateCancel()
     {
+        if (choosingAppearance && pendingCreateProfile == null)
+        {
+            SetAppearanceStep(false);
+            return;
+        }
         if (charCreateWait != null)
         {
             StopCoroutine(charCreateWait);
@@ -357,7 +365,7 @@ public partial class GameClient
 
         if (charCreatePanel != null) charCreatePanel.SetActive(false);
         if (loginPanel != null) loginPanel.SetActive(true);
-        SetWindowMode(false, true);
+        FitAccountScene();
         loggedIn = false;
     }
 
@@ -378,6 +386,12 @@ public partial class GameClient
         if (!IsValidNickname(name))
         {
             SetCharCreateError("名称不能包含竖线、冒号或控制字符");
+            return;
+        }
+
+        if (!choosingAppearance && createScene != null)
+        {
+            SetAppearanceStep(true);
             return;
         }
 
@@ -419,7 +433,7 @@ public partial class GameClient
                 ? body.Substring(4)
                 : (body ?? "");
             pendingCreateProfile = null;
-            RefreshCharCreateUi();
+            SetAppearanceStep(false);
             SetCharCreateError(CharCreateErrorText(reason));
             return;
         }

@@ -73,7 +73,7 @@ void TcpServer::run() {
     while (running_) {
         const auto now = Session::Clock::now();
         check_timeouts(now);
-        if (tick_) tick_();
+        for (const auto& tick : ticks_) tick();
 
         fd_set readfds;
         fd_set writefds;

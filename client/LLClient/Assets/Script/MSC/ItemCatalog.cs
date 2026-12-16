@@ -17,7 +17,7 @@ public static class ItemCatalog
         public int spd;
         /// <summary>跳跃力加成（incJump，百分比）</summary>
         public int jmp;
-        public int reqLevel, price, attackSpeed;
+        public int reqLevel, reqJob, price, attackSpeed;
     }
 
     private static Dictionary<int, ItemInfo> items;
@@ -155,6 +155,7 @@ public static class ItemCatalog
                 intStat = Num(node, "intStat"),
                 luk = Num(node, "luk"),
                 reqLevel = Num(node, "rl"),
+                reqJob = Num(node, "rqJob"),
                 price = Num(node, "price"),
                 attackSpeed = Num(node, "as"),
                 spd = Num(node, "spd"),
@@ -188,8 +189,8 @@ public static class ItemCatalog
     {
         if (itemId <= 0) return false;
         var book = CharacterActionBook.Instance;
-        // 少数装备没有 stand1 帧，用 walk1 兜底（渲染器同样是这个顺序）
-        if (book.Get(itemId, "stand1", 0) == null && book.Get(itemId, "walk1", 0) == null) return false;
+        if (book.Get(itemId, "stand1", 0) == null && book.Get(itemId, "stand2", 0) == null &&
+            book.Get(itemId, "walk1", 0) == null && book.Get(itemId, "walk2", 0) == null) return false;
 
         ItemInfo info;
         if (TryGet(itemId, out info) && !string.IsNullOrEmpty(info.slot))
@@ -198,6 +199,30 @@ public static class ItemCatalog
             if (Resources.Load<Texture2D>(path) == null) return false;
         }
         return true;
+    }
+
+    // 武器和饰品按子类型分组，保留所有职业及并列最高等级的款式。
+    private static (int type, int job, int gender) Group(ItemInfo info)
+    {
+        int type = info.id / 10000;
+        int gender = type == 104 || type == 106 ? info.id / 1000 % 10 : 0;
+        return (type, info.reqJob, gender);
+    }
+
+    internal static IEnumerable<ItemInfo> TopEquipment()
+    {
+        EnsureLoaded();
+        var levels = new Dictionary<(int, int, int), int>();
+        foreach (var item in items.Values)
+        {
+            if (!IsEquipSlot(item.slot) || item.reqLevel <= 0) continue;
+            var key = Group(item);
+            if (!levels.TryGetValue(key, out int level) || item.reqLevel > level)
+                levels[key] = item.reqLevel;
+        }
+        foreach (var item in items.Values)
+            if (IsEquipSlot(item.slot) && levels.TryGetValue(Group(item), out int level) && item.reqLevel == level)
+                yield return item;
     }
 
     private static bool IsEquipSlot(string slot)

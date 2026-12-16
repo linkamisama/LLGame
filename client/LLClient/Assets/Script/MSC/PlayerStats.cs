@@ -115,10 +115,10 @@ public class PlayerStats : MonoBehaviour
     /// <summary>武器攻击力：优先用装备表里的 incPAD，查不到才按等级估。</summary>
     public int WeaponAttack
     {
-        get { return weaponAttack > 0 ? weaponAttack : 15 + level * 2; }
+        get { return (weaponAttack > 0 ? weaponAttack : 15 + level * 2) + bonusAttack; }
     }
 
-    private int weaponAttack;
+    private int weaponAttack, bonusAttack;
     private int equippedWeaponId;
 
     /// <summary>按穿在身上的装备累加属性/武器攻击力（找不到就退回等级估算）。</summary>
@@ -126,7 +126,7 @@ public class PlayerStats : MonoBehaviour
     {
         BonusStr = BonusDex = BonusInt = BonusLuk = 0;
         EquipSpeed = EquipJump = 0;
-        weaponAttack = 0;
+        weaponAttack = bonusAttack = 0;
         equippedWeaponId = 0;
         if (look == null) return;
 
@@ -159,6 +159,7 @@ public class PlayerStats : MonoBehaviour
                 // 武器攻击力 = incPAD（魔法武器用 incMAD）
                 weaponAttack = info.pad > 0 ? info.pad : info.mad;
             }
+            else bonusAttack += info.pad;
         }
     }
 
@@ -281,7 +282,13 @@ public class PlayerStats : MonoBehaviour
     private readonly System.Collections.Generic.Dictionary<int, int> inventory =
         new System.Collections.Generic.Dictionary<int, int>();
 
-    /// <summary>背包里道具的「种数」和「总件数」（还没有界面，先记在内存里）。</summary>
+    internal void ClearInventory()
+    {
+        inventory.Clear();
+        ItemTotal = 0;
+        LastItemName = null;
+    }
+
     public int ItemKinds => inventory.Count;
     public int ItemTotal { get; private set; }
     public string LastItemName { get; private set; }

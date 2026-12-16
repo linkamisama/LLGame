@@ -3,7 +3,6 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Net.Sockets;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using UnityEngine;
@@ -196,16 +195,12 @@ public partial class GameClient : MonoBehaviour
     private Slider settingsOpacitySlider;
     private Text settingsOpacityValueText;
     private Text aboutText;
-    private Coroutine menuOpenCoroutine;
     // 点菜单项打开面板的那一帧，鼠标按下事件还没结束，不能让「点外面关闭」把它立刻关掉
     private int overlayOpenedFrame = -1;
     private float overlayOpenedTime = -1f;
 
     // ---------------------------------------------------------------- 自动更新
     private const string LatestReleaseApi = "https://api.github.com/repos/linkamisama/LLGame/releases/latest";
-    private const string UpdateTagKey = "LLGame.UpdateTag";
-    private const string UpdateZipName = "update.zip";
-
     [Serializable]
     private class GithubRelease
     {
@@ -222,12 +217,10 @@ public partial class GameClient : MonoBehaviour
     }
 
     private string UpdateDirectory { get { return Path.Combine(Application.persistentDataPath, "LLGameUpdate"); } }
-    private string UpdateZipPath { get { return Path.Combine(UpdateDirectory, UpdateZipName); } }
     private string UpdateLogPath { get { return Path.Combine(UpdateDirectory, "update.log"); } }
 
     // ---- 服务端版本推送（113/213）----
-    // 服务器读 update.txt 登记最新版本，登录成功和心跳时主动推过来；
-    // 客户端拿版本号比本地 ClientVersion，高的就弹更新窗，点了才下载。
+    // 版本不一致时先提示，确认后才下载并安装。
     private const float UpdatePanelWidth = 420f;
     private const float UpdatePanelHeight = 250f;
 
@@ -235,17 +228,12 @@ public partial class GameClient : MonoBehaviour
     private Text updateTitleText;
     private Text updateNotesText;
     private Text updateStatusText;
-    private Button updateNowButton;     // 更新窗只有一个操作：立即更新
+    private Button updateNowButton;
     private bool updateDownloading;
-    private bool gotServerVersion;      // 收到过服务端的有效版本号，GitHub 兜底就不用跑了
+    private bool gotServerVersion;
     private string updateRemoteVersion = "";
     private string updateDownloadUrl = "";
     private string updateNotes = "";
-
-#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
-#endif
 
     private readonly List<string> lines = new List<string>();
     private const int MaxLines = 40;
@@ -273,6 +261,7 @@ public partial class GameClient : MonoBehaviour
 
     protected virtual void Awake()
     {
+        ApplyStartupResolution();
         if (!BindUI())
         {
             Debug.LogError("[GameClient] UI prefab 绑定失败，请检查 uiPrefab 与节点命名（见 client/README.md）。");
@@ -289,12 +278,11 @@ public partial class GameClient : MonoBehaviour
             chatOpacity = PlayerPrefs.GetFloat(ChatOpacityKey, chatOpacity);
         ApplyChatOpacity(chatOpacity);
         ApplyCommandLineOverrides();
-        BuildPetMenu();
         // 等待场景的 EventSystem 和 Canvas 完成初始化。
         yield return null;
         Connect();
-        if (!IsInternalBuild) StartCoroutine(CheckUpdateRoutine());
-        // 临时自测：LLGAME_AUTOTEST=1 时自动登录并打开图鉴，方便截图验证布局
+        if (UpdatesEnabled) StartCoroutine(CheckUpdateRoutine());
+        // 仅在指定的自测环境下自动登录。
         if (System.Environment.GetEnvironmentVariable("LLGAME_AUTOTEST") == "1")
             Invoke("DebugAutoLogin", 1.5f);
     }
@@ -315,58 +303,9 @@ public partial class GameClient : MonoBehaviour
         }
     }
 
-    // ---------------------------------------------------------------- 宠物右键菜单
-
-    /// <summary>右键单击宠物：等过了双击判定窗口再弹菜单，避免挡住右键双击退出。</summary>
-    public void OnPetRightClick()
-    {
-        if (!loggedIn) return;
-        if (IsUpdatePanelOpen()) return;                 // 更新窗期间不给开菜单
-        if (petMenu != null && petMenu.activeSelf) return;
-
-        // 这一下先什么都不要动，等过了双击判定窗口、确定真要弹菜单了再收界面。
-        // 原来在这里就先 ShowPetAgain() 收聊天，窗口会先缩回 135×150 的宠物小窗，
-        // 0.45 秒后菜单再弹出来，看起来就像宠物「切到 idle 又切回来」闪了一下。
-        if (menuOpenCoroutine != null) StopCoroutine(menuOpenCoroutine);
-        menuOpenCoroutine = StartCoroutine(OpenPetMenuAfterDelay());
-    }
-
-    /// <summary>右键双击 / 左键点击 / 打开聊天时调用，取消待弹的菜单。</summary>
-    public void CancelPetRightClickMenu()
-    {
-        if (menuOpenCoroutine == null) return;
-        StopCoroutine(menuOpenCoroutine);
-        menuOpenCoroutine = null;
-    }
-
-    private IEnumerator OpenPetMenuAfterDelay()
-    {
-        yield return new WaitForSecondsRealtime(0.45f);
-        menuOpenCoroutine = null;
-        if (!loggedIn) yield break;
-        if (IsUpdatePanelOpen()) yield break;            // 更新窗优先级最高
-        if (settingsPanel != null && settingsPanel.activeSelf) yield break;
-        if (aboutPanel != null && aboutPanel.activeSelf) yield break;
-        if (petMenu == null) BuildPetMenu();
-        if (petMenu == null) yield break;
-
-        // 真要弹菜单了才收界面：聊天条/图鉴/背包/设置都比菜单大，叠加会把菜单压住
-        // 或把窗口撑成错的尺寸。放在这里收，整个右键过程只 resize 一次窗口，不会闪。
-        CollapseChatPanel();
-        HideBestiaryPanel();
-        HideBackpackPanel();
-        HideRankPanel();
-        HideRenamePanel();
-        HideSettingsPanel();
-        HideAboutPanel();
-
-        petMenu.SetActive(true);
-        SetWindowMode(true, true);
-    }
-
+    // 旧面板的清理逻辑，地图内的右键操作由 MapModeMenu 处理。
     private void ClosePetMenu()
     {
-        CancelPetRightClickMenu();
         if (HidePetMenu()) SetWindowMode(true, true);
     }
 
@@ -555,33 +494,6 @@ public partial class GameClient : MonoBehaviour
             if (font != null) texts[i].font = font;
     }
 
-    /// <summary>在 Canvas 下动态建菜单和面板；只用代码，不需要改 prefab 或新增脚本文件。</summary>
-    private void BuildPetMenu()
-    {
-        if (petMenu != null || uiRoot == null) return;
-
-        petMenu = CreateOverlayPanel("PetMenu", ChatWindowWidth - 12f, PetMenuHeight);
-        Text title = CreateMenuText(petMenu.transform, "Title", "菜单", 16, TextAnchor.MiddleLeft);
-        SetRect(title.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
-            new Vector2(12f, -30f), new Vector2(-12f, -6f), new Vector2(0.5f, 1f));
-
-        Button fishItem = CreateMenuItem(petMenu.transform, "FishingItem", "钓鱼…", 36f, 46f, OpenFishingPanel);
-        fishingMenuLabel = fishItem.GetComponentInChildren<Text>();
-        CreateMenuItem(petMenu.transform, "BestiaryItem", "鱼图鉴…", 86f, 46f, OpenBestiaryPanel);
-        CreateMenuItem(petMenu.transform, "BackpackItem", "鱼背包…", 136f, 46f, OpenBackpackPanel);
-        CreateMenuItem(petMenu.transform, "RankItem", "排行榜…", 186f, 46f, OpenRankPanel);
-        CreateMenuItem(petMenu.transform, "RenameItem", "改名…", 236f, 46f, OpenRenamePanel);
-        CreateMenuItem(petMenu.transform, "SettingsItem", "设置…", 286f, 46f, OpenSettingsPanel);
-        CreateMenuItem(petMenu.transform, "AboutItem", "关于…", 336f, 46f, OpenAboutPanel);
-        CreateMenuItem(petMenu.transform, "EnterGameItem", "进入游戏", 386f, 46f, EnterGameFromMenu);
-        CreateMenuItem(petMenu.transform, "QuitItem", "退出", 432f, 36f, Application.Quit);
-        AssignMenuFont(petMenu);
-        petMenu.SetActive(false);
-
-        BuildSettingsPanel();
-        BuildAboutPanel();
-    }
-
     /// <summary>
     /// 菜单项「设置…」对应的通用设置界面。
     /// 这是一个固定尺寸的正常窗口，开在宠物头顶，不会跟着宠物小窗缩放。
@@ -705,50 +617,89 @@ public partial class GameClient : MonoBehaviour
 
     // ---------------------------------------------------------------- 版本推送与更新弹窗
 
-    /// <summary>
-    /// 服务端版本通知：body = "OK|latest|url|notes|forced"。
-    /// 只有比本地 ClientVersion 新才弹窗；同版本或空版本直接忽略。
-    /// </summary>
+    // 213: OK|version|url|notes|forced. 登录前查询、登录推送和在线广播共用同一份状态。
+    private GameObject updateOverlay;
+    private Button updateLaterButton;
+    private string updateOffer, dismissedOffer;
+    private bool updateRequired, resizedForUpdate;
+    private UnityWebRequest activeDownload;
+    private Coroutine downloadJob;
+    private static bool UpdatesEnabled => Application.platform == RuntimePlatform.WindowsPlayer && !IsInternalBuild;
+
     private void OnVersionInfo(string body)
     {
-        if (!IsOk(body)) return;
-
-        string[] p = body.Split('|');
-        string remote = NormalizeVersion(p.Length > 1 ? p[1] : "");
-        if (string.IsNullOrEmpty(remote)) return;      // 服务端没登记版本
-
-        gotServerVersion = true;                        // 有效版本，GitHub 兜底不用跑了
-
-        string local = NormalizeVersion(ClientVersion);
-        if (CompareVersion(remote, local) <= 0) return; // 已是最新
-        if (updateDownloading) return;
-        if (updatePanel != null && updatePanel.activeSelf) return;  // 已经弹着了
-
-        updateRemoteVersion = remote;
-        updateDownloadUrl = p.Length > 2 ? p[2] : "";
-        updateNotes = p.Length > 3 ? p[3].Replace("\\n", "\n") : "";
-        // 第 5 位 forced 保留在协议里但客户端不再区分：更新窗一律只有「立即更新」。
-
-        Debug.Log("[Update] 服务端推送新版本 " + remote + "，本地 " + local + "，弹出强制更新");
-        ShowUpdatePanel();
-        // 极端情况：推送比 UI 初始化还早（uiRoot 还没建），稍后补弹一次
-        if (updatePanel == null) Invoke("RetryShowUpdatePanel", 1f);
+        if (!UpdatesEnabled || !IsOk(body)) return;
+        string[] fields = body.Split('|');
+        if (fields.Length < 2) return;
+        string remote = NormalizeVersion(fields[1]);
+        if (remote.Length > 0 && !ValidVersion(remote)) return;
+        gotServerVersion = true;
+        OfferUpdate(remote, fields.Length > 2 ? fields[2].Trim() : "",
+            fields.Length > 3 ? fields[3].Replace("\\n", "\n") : "",
+            fields.Length > 4 && fields[4] == "1");
     }
 
-    private void RetryShowUpdatePanel()
+    private static bool ValidVersion(string v)
     {
-        if (updatePanel != null && updatePanel.activeSelf) return;
-        if (string.IsNullOrEmpty(updateRemoteVersion)) return;
+        if (string.IsNullOrEmpty(v) || v.Length > 32) return false;
+        var parts = v.Split('.');
+        if (parts.Length < 2 || parts.Length > 4) return false;
+        foreach (var part in parts)
+            if (!int.TryParse(part, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out _)) return false;
+        return true;
+    }
+
+    private void OfferUpdate(string remote, string url, string notes, bool forced)
+    {
+        int comparison = remote.Length == 0 ? 0 : CompareVersion(remote, ClientVersion);
+        string key = comparison == 0 ? "" : remote + "|" + url + "|" + notes + "|" + forced;
+        if (key == updateOffer && (IsUpdatePanelOpen() || dismissedOffer == key)) return;
+        if (downloadJob != null)
+        {
+            activeDownload?.Abort();
+            StopCoroutine(downloadJob);
+            activeDownload?.Dispose();
+            activeDownload = null;
+            downloadJob = null;
+            updateDownloading = false;
+        }
+        updateOffer = key;
+        dismissedOffer = null;
+        updateRemoteVersion = remote;
+        if (comparison == 0) { CloseUpdatePanel(); return; }
+        updateRequired = forced && comparison > 0;
+        updateDownloadUrl = url;
+        updateNotes = notes;
         ShowUpdatePanel();
+    }
+
+    private void CloseUpdatePanel()
+    {
+        if (updateOverlay != null) updateOverlay.SetActive(false);
+        if (updatePanel != null) updatePanel.SetActive(false);
+        if (InMapMode) mapMode.SetUpdateBlocked(false);
+        else if (resizedForUpdate) SetWindowMode(true, true);
+        resizedForUpdate = false;
     }
 
     private void BuildUpdatePanel()
     {
-        if (updatePanel != null || uiRoot == null) return;
-
-        // 铺满整条 strip（不像设置面板那样留 6px 缝）：窗口是透明的，
-        // 留缝会把桌面内容露出来，看着像面板没对齐。
-        GameObject go = CreateOverlayPanel("UpdatePanel", UpdatePanelWidth, UpdatePanelHeight);
+        if (updatePanel != null) return;
+        updateOverlay = new GameObject("UpdateCanvas", typeof(RectTransform), typeof(Canvas),
+            typeof(CanvasScaler), typeof(GraphicRaycaster), typeof(Image));
+        var canvas = updateOverlay.GetComponent<Canvas>();
+        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.sortingOrder = 32000;
+        var scaler = updateOverlay.GetComponent<CanvasScaler>();
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.referenceResolution = new Vector2(460, 290);
+        scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
+        updateOverlay.GetComponent<Image>().color = new Color(0, 0, 0, 0.55f);
+        GameObject go = new GameObject("UpdatePanel", typeof(RectTransform), typeof(Image));
+        go.transform.SetParent(updateOverlay.transform, false);
+        go.GetComponent<RectTransform>().sizeDelta = new Vector2(UpdatePanelWidth, UpdatePanelHeight);
+        go.GetComponent<Image>().color = new Color(0.1f, 0.11f, 0.14f, 1);
         updatePanel = go;
 
         updateTitleText = CreateMenuText(go.transform, "Title", "发现新版本", 16, TextAnchor.MiddleLeft);
@@ -772,208 +723,148 @@ public partial class GameClient : MonoBehaviour
         SetRect(updateStatusText.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 0f),
             new Vector2(18f, 58f), new Vector2(-18f, 84f), new Vector2(0.5f, 0f));
 
-        // 更新窗只提供「立即更新」一个操作，按钮横跨整条宽度，没有「稍后」可点。
+        updateLaterButton = MakePanelButton(go.transform, "LaterButton", "稍后",
+            new Vector2(18f, 18f), new Vector2(124f, 50f),
+            new Color(0.20f, 0.28f, 0.35f, 1f), () =>
+            {
+                if (updateDownloading || updateRequired) return;
+                dismissedOffer = updateOffer;
+                CloseUpdatePanel();
+            });
         updateNowButton = MakePanelButton(go.transform, "NowButton", "立即更新",
-            new Vector2(18f, 18f), new Vector2(UpdatePanelWidth - 18f, 50f),
-            new Color(0.42f, 0.31f, 0.12f, 1f), () => StartUpdateDownload());
-
+            new Vector2(136f, 18f), new Vector2(UpdatePanelWidth - 18f, 50f),
+            new Color(0.42f, 0.31f, 0.12f, 1f), StartUpdateDownload);
         AssignMenuFont(go);
         go.SetActive(false);
+        updateOverlay.SetActive(false);
     }
 
     private void ShowUpdatePanel()
     {
         if (updatePanel == null) BuildUpdatePanel();
         if (updatePanel == null) return;
-
-        if (updateTitleText != null)
-            updateTitleText.text = "发现新版本 v" + updateRemoteVersion;
-        if (updateNotesText != null)
-            updateNotesText.text = string.IsNullOrEmpty(updateNotes)
-                ? "新版本已发布，点击下方按钮升级。"
-                : (updateNotes.Length > 220 ? updateNotes.Substring(0, 220) + "…" : updateNotes);
-        if (updateStatusText != null)
-            updateStatusText.text = "必须更新到最新版本才能继续游戏";
-        if (updateNowButton != null)
-            updateNowButton.interactable = true;
-
-        // 弹更新时把其它界面全收起来，玩家只能面对这一个按钮
-        StopFishing("强制更新弹窗");
-        HideBestiaryPanel();
-        HideBackpackPanel();
-        HideRankPanel();
-        HideRenamePanel();
-        CloseSettingsPanel();
-        CloseAboutPanel();
-        ClosePetMenu();
-        if (chatPanel != null && chatPanel.activeSelf) ShowPetAgain();
-
+        bool older = CompareVersion(updateRemoteVersion, ClientVersion) < 0;
+        updateTitleText.text = "当前 v" + ClientVersion + "    目标 v" + updateRemoteVersion;
+        updateNotesText.supportRichText = false;
+        updateNotesText.text = (older ? "服务器指定的版本较旧，继续将回退客户端。\n" : "") +
+            (string.IsNullOrEmpty(updateNotes) ? "点击后自动下载、安装并重启游戏。" : updateNotes);
+        updateStatusText.text = updateRequired ? "本次更新为必需更新，安装后会自动重启。" : "安装完成后游戏会自动重启。";
+        updateNowButton.interactable = true;
+        updateNowButton.GetComponentInChildren<Text>(true).text = older ? "确认回退到 v" + updateRemoteVersion : "立即更新";
+        updateLaterButton.gameObject.SetActive(!updateRequired);
+        updateLaterButton.interactable = true;
+        updateNowButton.GetComponent<RectTransform>().offsetMin = new Vector2(updateRequired ? 18 : 136, 18);
+        if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(null);
+        updateOverlay.SetActive(true);
         updatePanel.SetActive(true);
-        updatePanel.transform.SetAsLastSibling();
-        SetWindowMode(true, true);
-        if (System.Environment.GetEnvironmentVariable("LLGAME_AUTOTEST") == "1")
+        if (InMapMode) mapMode.SetUpdateBlocked(true);
+        else if (petPanel != null && petPanel.activeSelf)
         {
-            RectTransform rt = updatePanel.GetComponent<RectTransform>();
-            RectTransform nowRt = updateNowButton != null
-                ? updateNowButton.GetComponent<RectTransform>() : null;
-            Debug.Log("[Update] 弹窗显示 active=" + updatePanel.activeSelf +
-                      " panel=" + rt.rect + " uiRoot=" + (uiRoot != null) +
-                      " window=" + (canvasScaler != null ? canvasScaler.referenceResolution.ToString() : "?") +
-                      " nowMin=" + (nowRt != null ? nowRt.offsetMin.ToString() : "?") +
-                      " nowMax=" + (nowRt != null ? nowRt.offsetMax.ToString() : "?") +
-                      " nowRect=" + (nowRt != null ? nowRt.rect.ToString() : "?"));
-            if (uiRoot != null)
-            {
-                for (int i = 0; i < uiRoot.transform.childCount; i++)
-                {
-                    Transform ch = uiRoot.transform.GetChild(i);
-                    if (!ch.gameObject.activeSelf) continue;
-                    RectTransform crt = ch as RectTransform;
-                    Debug.Log("[UI] 子节点 " + ch.name + " rect=" + (crt != null ? crt.rect.ToString() : "?") +
-                              " pos=" + (crt != null ? crt.anchoredPosition.ToString() : "?"));
-                }
-            }
+            resizedForUpdate = true;
+            SetWindowMode(true, true);
         }
     }
 
-    /// <summary>更新窗打开期间不允许任何其它操作，这里只判断它是否正占据界面。</summary>
-    private bool IsUpdatePanelOpen()
-    {
-        return updatePanel != null && updatePanel.activeSelf;
-    }
+    private bool IsUpdatePanelOpen() => updatePanel != null && updatePanel.activeInHierarchy;
 
     private void StartUpdateDownload()
     {
-        if (updateDownloading) return;
-        if (string.IsNullOrEmpty(updateDownloadUrl))
-        {
-            if (updateStatusText != null)
-                updateStatusText.text = "服务端没有提供下载地址，请稍后再试";
-            return;
-        }
-        StartCoroutine(DownloadUpdateRoutine());
+        if (updateDownloading || !UpdatesEnabled || !IsUpdatePanelOpen()) return;
+        updateDownloading = true;
+        updateNowButton.interactable = updateLaterButton.interactable = false;
+        downloadJob = StartCoroutine(DownloadUpdateRoutine());
+    }
+
+    private void UpdateFailed(string message)
+    {
+        activeDownload = null;
+        updateDownloading = false;
+        downloadJob = null;
+        updateNowButton.interactable = updateLaterButton.interactable = true;
+        updateStatusText.text = message + "，请重试。";
+        Debug.LogWarning("[Update] " + message);
     }
 
     private IEnumerator DownloadUpdateRoutine()
     {
-        updateDownloading = true;
-        if (updateNowButton != null) updateNowButton.interactable = false;
-        if (updateStatusText != null) updateStatusText.text = "正在下载 0.0 MB";
-
-        Directory.CreateDirectory(UpdateDirectory);
+        yield return null;
+        string version = updateRemoteVersion;
+        string prefix = "https://github.com/linkamisama/LLGame/releases/download/v" + version + "/";
+        string url = string.IsNullOrEmpty(updateDownloadUrl)
+            ? prefix + "LLClient_v" + version + "_win64.zip" : updateDownloadUrl;
+        if (!url.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ||
+            !System.Text.RegularExpressions.Regex.IsMatch(url.Substring(prefix.Length), @"^[\w.-]+[.]zip$",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+        {
+            UpdateFailed("请检查服务器登记的 GitHub 安装包地址");
+            yield break;
+        }
+        string zip = Path.Combine(UpdateDirectory, "client-" + Guid.NewGuid().ToString("N") + ".zip");
+        updateStatusText.text = "正在连接下载服务器…";
+        UnityWebRequestAsyncOperation op;
         try
         {
-            if (File.Exists(UpdateZipPath)) File.Delete(UpdateZipPath);
+            Directory.CreateDirectory(UpdateDirectory);
+            activeDownload = UnityWebRequest.Get(url);
+            activeDownload.timeout = 900;
+            activeDownload.downloadHandler = new DownloadHandlerFile(zip) { removeFileOnAbort = true };
+            op = activeDownload.SendWebRequest();
         }
         catch (Exception e)
         {
-            Debug.LogWarning("[Update] 清理旧安装包失败: " + e.Message);
+            activeDownload?.Dispose();
+            Debug.LogWarning(e.Message);
+            UpdateFailed("无法开始下载，请检查网络和磁盘");
+            yield break;
         }
-
-        using (var dl = UnityWebRequest.Get(updateDownloadUrl))
+        using (var request = activeDownload)
         {
-            dl.timeout = 600;
-            dl.downloadHandler = new DownloadHandlerFile(UpdateZipPath);
-            var op = dl.SendWebRequest();
             while (!op.isDone)
             {
-                if (updateStatusText != null)
-                    updateStatusText.text = "正在下载 " +
-                        (dl.downloadedBytes / 1048576f).ToString("0.0") + " MB";
+                updateStatusText.text = "正在下载 " + (request.downloadedBytes / 1048576f).ToString("0.0") + " MB";
                 yield return null;
             }
-
-            if (dl.result != UnityWebRequest.Result.Success || !IsDownloadedZipValid())
+            activeDownload = null;
+            if (request.result != UnityWebRequest.Result.Success)
             {
-                string err = dl.result == UnityWebRequest.Result.Success
-                    ? "安装包校验失败" : dl.error;
-                Debug.LogWarning("[Update] 下载失败: " + err);
-                if (updateStatusText != null) updateStatusText.text = "下载失败：" + err + "（可点上方按钮重试）";
-                if (updateNowButton != null) updateNowButton.interactable = true;
-                updateDownloading = false;
+                try { File.Delete(zip); } catch (IOException) { }
+                UpdateFailed("下载失败 " + request.responseCode);
                 yield break;
             }
         }
-
-        PlayerPrefs.SetString(UpdateTagKey, updateRemoteVersion);
+        if (!ValidPackage(zip, version))
+        {
+            try { File.Delete(zip); } catch (IOException) { }
+            UpdateFailed("安装包校验失败");
+            yield break;
+        }
+        updateStatusText.text = "正在保存进度，随后自动安装并重启…";
+        FlushProgressSave(true);
         PlayerPrefs.Save();
-        if (updateStatusText != null) updateStatusText.text = "下载完成，正在重启并应用更新…";
         yield return new WaitForSecondsRealtime(0.6f);
-        ApplyUpdateAndRestart();
+        ApplyUpdateAndRestart(zip, version);
     }
 
-    /// <summary>
-    /// 启动时的兜底检查：登录后如果服务端没有推版本（或没连上游戏服），
-    /// 再从 GitHub 最新 Release 兜一层，避免服务端漏推就完全收不到更新。
-    /// 服务端已经推了有效版本号时直接跳过。
-    /// </summary>
     private IEnumerator CheckUpdateRoutine()
     {
-        // 先等登录：正常流程是服务端在登录成功时推 213，比这里更及时
-        float waited = 0f;
-        while (!loggedIn && waited < 20f)
-        {
-            waited += Time.unscaledDeltaTime;
-            yield return null;
-        }
-        if (gotServerVersion) yield break;
-
-        string local = NormalizeVersion(ClientVersion);
-        if (string.IsNullOrEmpty(local)) yield break;
-
-        GithubRelease release = null;
+        // 只在服务器没有返回版本信息时检查公开发行版，点击之前不下载任何安装包。
+        yield return new WaitForSecondsRealtime(20);
+        if (gotServerVersion || IsUpdatePanelOpen()) yield break;
         using (var req = UnityWebRequest.Get(LatestReleaseApi))
         {
             req.timeout = 10;
             req.SetRequestHeader("User-Agent", "LLGame-Unity-Client");
-            req.SetRequestHeader("Accept", "application/vnd.github+json");
             yield return req.SendWebRequest();
-            if (req.result != UnityWebRequest.Result.Success)
-            {
-                Debug.LogWarning("[Update] 检查版本失败: " + req.error);
-                yield break;
-            }
+            if (gotServerVersion || IsUpdatePanelOpen() || req.result != UnityWebRequest.Result.Success) yield break;
+            GithubRelease release;
             try { release = JsonUtility.FromJson<GithubRelease>(req.downloadHandler.text); }
-            catch (Exception e) { Debug.LogWarning("[Update] 解析版本失败: " + e.Message); yield break; }
+            catch (ArgumentException) { yield break; }
+            if (release == null) yield break;
+            string version = NormalizeVersion(release.tag_name);
+            string url = FindWindowsAssetUrl(release);
+            if (ValidVersion(version) && CompareVersion(version, ClientVersion) > 0 && url.Length > 0)
+                OfferUpdate(version, url, "", false);
         }
-
-        if (release == null || string.IsNullOrEmpty(release.tag_name)) yield break;
-        string remote = NormalizeVersion(release.tag_name);
-        if (string.IsNullOrEmpty(remote)) yield break;
-        if (CompareVersion(remote, local) <= 0) yield break;
-
-        string url = FindWindowsAssetUrl(release);
-        if (string.IsNullOrEmpty(url))
-        {
-            Debug.LogWarning("[Update] 新版本 " + remote + " 没有找到 Windows 客户端附件");
-            yield break;
-        }
-
-        if (PlayerPrefs.GetString(UpdateTagKey, "") != remote || !IsDownloadedZipValid())
-        {
-            Directory.CreateDirectory(UpdateDirectory);
-            using (var dl = UnityWebRequest.Get(url))
-            {
-                dl.timeout = 300;
-                dl.downloadHandler = new DownloadHandlerFile(UpdateZipPath);
-                yield return dl.SendWebRequest();
-                if (dl.result != UnityWebRequest.Result.Success)
-                {
-                    Debug.LogWarning("[Update] 下载失败: " + dl.error);
-                    yield break;
-                }
-            }
-            if (!IsDownloadedZipValid())
-            {
-                Debug.LogWarning("[Update] 下载文件校验失败");
-                yield break;
-            }
-            PlayerPrefs.SetString(UpdateTagKey, remote);
-            PlayerPrefs.Save();
-        }
-
-        if (AskRestartForUpdate("发现新版本 v" + remote + "，已下载完成。\n是否立即重启并更新？"))
-            ApplyUpdateAndRestart();
     }
 
     private static string NormalizeVersion(string v)
@@ -1025,75 +916,109 @@ public partial class GameClient : MonoBehaviour
         return "";
     }
 
-    private bool IsDownloadedZipValid()
+    private static bool ValidPackage(string path, string version)
     {
         try
         {
-            if (!File.Exists(UpdateZipPath)) return false;
-            if (new FileInfo(UpdateZipPath).Length < 1024 * 1024) return false;
-            using (var fs = File.OpenRead(UpdateZipPath))
-                return fs.ReadByte() == 0x50 && fs.ReadByte() == 0x4B; // PK
+            using (var archive = System.IO.Compression.ZipFile.OpenRead(path))
+            {
+                var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var file in archive.Entries)
+                {
+                    var name = file.FullName.Replace('\\', '/');
+                    if (!name.StartsWith("LLClient/", StringComparison.Ordinal) ||
+                        name.Contains("../") || name.Contains(":") || !names.Add(name)) return false;
+                    if (file.Length > 0) files.Add(name);
+                    if (name == "LLClient/version.txt")
+                    {
+                        using (var reader = new StreamReader(file.Open()))
+                            if (NormalizeVersion(reader.ReadToEnd()) != version) return false;
+                    }
+                }
+                foreach (var required in new[] { "LLClient.exe", "UnityPlayer.dll", "UnityCrashHandler64.exe",
+                    "LLClient_Data/Managed/Assembly-CSharp.dll", "LLClient_Data/globalgamemanagers" })
+                    if (!files.Contains("LLClient/" + required)) return false;
+                if (!System.Linq.Enumerable.Any(files, n => n.StartsWith("LLClient/MonoBleedingEdge/", StringComparison.OrdinalIgnoreCase)))
+                    return false;
+                return true;
+            }
         }
-        catch { return false; }
+        catch (Exception e) { Debug.LogWarning("[Update] " + e.Message); return false; }
     }
 
-    private static bool AskRestartForUpdate(string message)
+    private void ApplyUpdateAndRestart(string zip, string version)
     {
-#if UNITY_STANDALONE_WIN && !UNITY_EDITOR
-        const uint MB_YESNO = 0x0004;
-        const uint MB_ICONQUESTION = 0x0020;
-        const uint MB_TOPMOST = 0x00040000;
-        return MessageBoxW(IntPtr.Zero, message, "LLGame 更新", MB_YESNO | MB_ICONQUESTION | MB_TOPMOST) == 6; // IDYES
-#else
-        Debug.Log("[Update] " + message);
-        return false;
-#endif
-    }
-
-    private void ApplyUpdateAndRestart()
-    {
-        if (!IsDownloadedZipValid()) return;
-        string app = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "LLClient.exe"));
-        string dir = Path.GetDirectoryName(app);
-        string ps = BuildUpdateScript(System.Diagnostics.Process.GetCurrentProcess().Id, app, dir, UpdateZipPath, UpdateLogPath);
         try
         {
+            string dir = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+            var ps = BuildUpdateScript(System.Diagnostics.Process.GetCurrentProcess().Id, dir, zip, UpdateLogPath, version);
             var psi = new System.Diagnostics.ProcessStartInfo
             {
-                FileName = "powershell.exe",
-                Arguments = "-NoProfile -ExecutionPolicy Bypass -Command " + "\"" + ps.Replace("\"", "\\\"") + "\"",
+                FileName = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
+                Arguments = "-NoProfile -NonInteractive -Command \"" + ps.Replace("\"", "\\\"") + "\"",
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 WorkingDirectory = dir
             };
-            System.Diagnostics.Process.Start(psi);
+            using (var updater = System.Diagnostics.Process.Start(psi))
+            {
+                if (updater == null) throw new IOException("Updater did not start");
+            }
             Application.Quit();
         }
         catch (Exception e)
         {
-            Debug.LogError("[Update] 启动更新程序失败: " + e);
+            Debug.LogError("[Update] " + e);
+            UpdateFailed("无法启动安装程序");
         }
     }
 
-    /// <summary>内联 PowerShell：等主程序退出 → 解压 → 覆盖 → 删除临时包 → 重启。无需额外 updater 文件。</summary>
-    private static string BuildUpdateScript(int pid, string app, string dir, string zip, string log)
+    private static string BuildUpdateScript(int pid, string dir, string zip, string log, string version)
     {
-        Func<string, string> q = s => "'" + (s ?? "").Replace("'", "''") + "'";
-        return "$ErrorActionPreference='Stop';" +
-            "try {" +
-            "Add-Content -LiteralPath " + q(log) + " -Value ('start ' + (Get-Date));" +
-            "while (Get-Process -Id " + pid + " -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 200 };" +
-            "$tmp=Join-Path $env:TEMP 'llgame_update_extract';" +
-            "if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force };" +
-            "Expand-Archive -LiteralPath " + q(zip) + " -DestinationPath $tmp -Force;" +
-            "$src=Join-Path $tmp 'LLClient';" +
-            "if (-not (Test-Path -LiteralPath $src)) { throw 'zip 内没有 LLClient 目录' };" +
-            "Copy-Item -Path (Join-Path $src '*') -Destination " + q(dir) + " -Recurse -Force;" +
-            "Remove-Item -LiteralPath $tmp -Recurse -Force;" +
-            "Remove-Item -LiteralPath " + q(zip) + " -Force;" +
-            "Add-Content -LiteralPath " + q(log) + " -Value ('done ' + (Get-Date));" +
-            "Start-Process -FilePath " + q(app) + ";" +
-            "} catch { Add-Content -LiteralPath " + q(log) + " -Value ('error ' + $_.Exception.Message) }";
+        Func<string, string> q = s => "'" + s.Replace("'", "''") + "'";
+        return "$dir=" + q(dir) + ";$zip=" + q(zip) + ";$log=" + q(log) + ";$ver=" + q(version) +
+            ";$gamePid=" + pid + @"
+$ErrorActionPreference='Stop'
+$app=Join-Path $dir 'LLClient.exe'
+$stage=Join-Path $dir ('.llgame-'+[Guid]::NewGuid().ToString('N'))
+$old=Join-Path $stage 'previous'
+$src=Join-Path $stage 'LLClient'
+$installed=@()
+$game=Get-Process -Id $gamePid -ErrorAction SilentlyContinue
+if ($game -and !$game.WaitForExit(60000)) { Add-Content -LiteralPath $log -Value 'Exit timeout'; exit 1 }
+try {
+    Expand-Archive -LiteralPath $zip -DestinationPath $stage
+    $names=@('LLClient_Data','MonoBleedingEdge','UnityPlayer.dll','UnityCrashHandler64.exe','LLClient.exe')
+    foreach ($name in $names) {
+        if (!(Test-Path -LiteralPath (Join-Path $src $name))) { throw ('Missing '+$name) }
+    }
+    Set-Content -LiteralPath (Join-Path $src 'version.txt') -Value $ver -Encoding ASCII -NoNewline
+    New-Item -ItemType Directory -Path $old | Out-Null
+    foreach ($name in ($names + 'version.txt')) {
+        $dest=Join-Path $dir $name
+        if (Test-Path -LiteralPath $dest) { Move-Item -LiteralPath $dest -Destination $old }
+        Move-Item -LiteralPath (Join-Path $src $name) -Destination $dir
+        $installed+=$name
+    }
+    Start-Process -FilePath $app -WorkingDirectory $dir
+} catch {
+    Add-Content -LiteralPath $log -Value ('Update failed: '+$_.Exception.Message)
+    foreach ($name in $installed) { Move-Item -LiteralPath (Join-Path $dir $name) -Destination $src }
+    if (Test-Path -LiteralPath $old) {
+        foreach ($item in Get-ChildItem -LiteralPath $old -Force) { Move-Item -LiteralPath $item.FullName -Destination $dir }
+    }
+    Add-Type -AssemblyName System.Windows.Forms
+    [System.Windows.Forms.MessageBox]::Show('安装失败，已保留原客户端。请检查磁盘空间和文件权限后重试。','LLClient')
+    Start-Process -FilePath $app -WorkingDirectory $dir
+    exit 1
+}
+Add-Content -LiteralPath $log -Value ('Installed '+$ver)
+Remove-Item -LiteralPath $zip -Force
+if ((Split-Path -Parent $stage) -eq $dir -and (Split-Path -Leaf $stage) -match '^\.llgame-[a-f0-9]{32}$') {
+    Remove-Item -LiteralPath $stage -Recurse -Force
+}
+";
     }
 
     /// <summary>把 chatOpacity 应用到整个聊天界面（CanvasGroup 统管），并记住设置。</summary>
@@ -1215,20 +1140,9 @@ public partial class GameClient : MonoBehaviour
         HideNode("SafeAreaRoot/ChatPanel/MoveButton");
         HideNode("SafeAreaRoot/ChatPanel/PingButton");
 
-        // 桌宠节点是可选的：旧 prefab 没有也能正常用（登录后直接进聊天）
-        bool petOk = true;
-        petPanel = BindGo("SafeAreaRoot/PetPanel", ref petOk);
-        if (petPanel != null)
-        {
-            petImage = BindComp<Image>("SafeAreaRoot/PetPanel/PetImage", ref petOk);
-            if (petImage != null) petBaseScale = petImage.rectTransform.localScale;
-            BindClick("SafeAreaRoot/PetPanel/PetImage", OnPetClick, ref petOk);
-        }
-        BindClick("SafeAreaRoot/ChatPanel/BackToPetButton", OnBackToPetClick, ref petOk);
-        petPanel = petOk ? petPanel : null;
-        if (!petOk)
-            Debug.LogWarning("[GameClient] 桌宠节点不完整，将退回旧行为：登录后直接打开聊天页。");
-        SetupPetCharacter();
+        // 旧版桌宠预制体不再启用，地图镜头直接使用当前角色。
+        petPanel = uiRoot.transform.Find("SafeAreaRoot/PetPanel")?.gameObject;
+        if (petPanel != null) petPanel.SetActive(false);
 
         bool charOk = true;
         BindCharCreateUI(ref charOk);
@@ -1240,15 +1154,16 @@ public partial class GameClient : MonoBehaviour
         else if (charCreatePanel != null)
             charCreatePanel.SetActive(false);
 
-        LoadIdleFrames();
-        LoadTypingFrames();
-        LoadRememberedAccount();
+        if (RememberLogin) LoadRememberedAccount();
         if (userInput != null)
             userInput.onEndEdit.AddListener(OnRememberedUserEdited);
 
         if (!ok) return false;
 
         loginPanel.SetActive(true);
+        BuildAccountScreens();
+        userInput.onSubmit.AddListener(_ => passInput.ActivateInputField());
+        passInput.onSubmit.AddListener(_ => { if (!IsUpdatePanelOpen()) OnLoginClick(); });
         chatPanel.SetActive(false);   // 启动只显示登录页
         if (petPanel != null) petPanel.SetActive(false);
         Append("[系统] 界面已就绪");
@@ -1372,6 +1287,7 @@ public partial class GameClient : MonoBehaviour
             lastPongTime = -1f;
             recvThread = new Thread(RecvLoop) { IsBackground = true };
             recvThread.Start();
+            if (UpdatesEnabled) Send(Cmd.C2S_VERSION_QUERY);
             SetStatus("已连接 " + host + ":" + port);
             Enqueue(() =>
             {
@@ -1574,18 +1490,6 @@ public partial class GameClient : MonoBehaviour
                 lastPongTime = Time.realtimeSinceStartup;
                 OnPong?.Invoke();
                 break;
-            case Cmd.S2C_FISH_CAST_RESP:
-                OnFishCastResp(body);
-                break;
-            case Cmd.S2C_FISH_RESULT:
-                OnFishResult(body);
-                break;
-            case Cmd.S2C_BAG_DATA:
-                OnBagData(body);
-                break;
-            case Cmd.S2C_FISH_SELL_RESP:
-                OnFishSellResp(body);
-                break;
             case Cmd.S2C_VERSION_INFO:
                 OnVersionInfo(body);
                 break;
@@ -1617,7 +1521,7 @@ public partial class GameClient : MonoBehaviour
                body.StartsWith("OK|", StringComparison.Ordinal);
     }
 
-    /// <summary>登录/注册成功后：隐藏登录页，进入桌宠态（或旧 prefab 直接进聊天）。</summary>
+    /// <summary>登录或创角成功后，直接进入世界模式。</summary>
     private void ShowPet(string body, string displayNameOverride = null)
     {
         if (loggedIn) return;
@@ -1645,7 +1549,7 @@ public partial class GameClient : MonoBehaviour
         SetGmAccount(parts.Length > 3 && parts[3] == "1");
         UpdateChatUserLabel();
         if (loginErrorText != null) loginErrorText.text = "";
-        if (userInput != null)
+        if (RememberLogin && userInput != null)
             RememberAccount(userInput.text, passInput != null ? passInput.text : "");
         if (loginPanel != null) loginPanel.SetActive(false);
         // 登录页输入框可能还持有键盘焦点：清掉，否则桌宠态按回车会触发旧输入框的提交
@@ -1653,39 +1557,16 @@ public partial class GameClient : MonoBehaviour
         if (passInput != null) passInput.DeactivateInputField();
         if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(null);
 
-        if (petPanel != null)
-        {
-            chatPanel.SetActive(false);
-            petPanel.SetActive(true);
-            ApplyPetCharacter();
-            SetUnreadCount(0);
-            idleFrameIndex = 0;
-            idleFrameTimer = 0f;
-            SetWindowMode(true, false);
-            OnEnterPetMode?.Invoke();
-            // 登录后拉一次背包与金币，钓鱼界面/图鉴打开时直接有数据
-            ResetFishingState();
-            Send(Cmd.C2S_BAG_QUERY);
-            // 主动问一次版本：服务器登录时也会推，这里防丢包
-            Send(Cmd.C2S_VERSION_QUERY);
-            Append("[系统] 登录成功: " + name + "（双击桌宠打开聊天）");
-            if (System.Environment.GetEnvironmentVariable("LLGAME_AUTOTEST") == "1")
-                Invoke("DebugOpenBestiary", 4f);
-        }
-        else
-        {
-            if (chatPanel != null) chatPanel.SetActive(true);
-            Append("[系统] 登录成功: " + name);
-        }
-
-        // 初始玩家进游戏：直接进射手村地图（enterMapOnLogin 可关）
-        if (enterMapOnLogin) EnterMapMode();
+        if (charNameInput != null) charNameInput.DeactivateInputField();
+        EnterMapMode();
+        Send(Cmd.C2S_VERSION_QUERY);
+        Append("[系统] 登录成功 " + name);
     }
 
     /// <summary>双击桌宠 → 打开聊天窗口。</summary>
     public void OpenChat()
     {
-        if (!loggedIn) return;
+        if (!loggedIn || InMapMode) return;
         ClosePetMenu();
         CloseSettingsPanel();
         CloseAboutPanel();
@@ -1711,6 +1592,7 @@ public partial class GameClient : MonoBehaviour
     public void ShowPetAgain()
     {
         if (!loggedIn) return;
+        if (InMapMode) { mapMode.SwitchDisplayMode(true); return; }
         if (!CollapseChatPanel()) return;
         if (petPanel != null)
         {
@@ -1861,12 +1743,14 @@ public partial class GameClient : MonoBehaviour
     // 设置/关于这类「正常窗口」开在宠物头顶，尺寸固定，不跟着宠物小窗一起缩放
     const float PanelWindowWidth = 360f;
     const float PanelWindowHeight = 320f;
-    // 右键菜单：标题 + 钓鱼/鱼图鉴/鱼背包/排行榜/改名/设置/关于/进入游戏/退出 九项
     const float PetMenuHeight = 484f;
 
     /// <summary>桌宠小窗，或在宠物头顶展开聊天条。编辑器里只改布局，不改系统窗口。</summary>
     private void SetWindowMode(bool petOnly, bool keepBottom)
     {
+        // 旧聊天面板不再控制登录、创角或地图窗口。
+        if (InMapMode || (loginPanel != null && loginPanel.activeSelf) ||
+            (charCreatePanel != null && charCreatePanel.activeSelf)) return;
         LayoutPetChrome(petOnly);
         bool settingsOn = settingsPanel != null && settingsPanel.activeSelf;
         bool aboutOn = aboutPanel != null && aboutPanel.activeSelf;
@@ -2159,6 +2043,8 @@ public partial class GameClient : MonoBehaviour
                 Mathf.Clamp01((s.y + s.height) / Screen.height));
         }
 
+        FitAccountScene();
+
         // 纸娃娃桌宠自己按 actions.json 播放；旧 Kuromi 序列帧只作为兜底。
         if (petPanel != null && petPanel.activeSelf && petImage != null && !fishingActive)
         {
@@ -2234,8 +2120,6 @@ public partial class GameClient : MonoBehaviour
             statusText.text = "状态: " + status + "  v" + DisplayVersion;
         if (loginStatusText != null)
             loginStatusText.text = "连接状态: " + status;
-        if (loginStatusText != null)
-            loginStatusText.text = "连接状态: " + status;
         if (heartbeatText != null)
             heartbeatText.text = "心跳: " + (lastPongTime < 0f
                 ? "等待中"
@@ -2263,6 +2147,9 @@ public partial class GameClient : MonoBehaviour
 
     protected void OnDestroy()
     {
+        activeDownload?.Abort();
+        foreach (var sprite in authSprites.Values) if (sprite != null) Destroy(sprite);
+        if (updateOverlay != null) Destroy(updateOverlay);
         running = false;
         try { stream?.Close(); tcp?.Close(); } catch { }
     }
@@ -2575,6 +2462,7 @@ public partial class GameClient : MonoBehaviour
 
     private void OnRememberedUserEdited(string value)
     {
+        if (!RememberLogin) return;
         SavedAccount pick = FindRemembered(value);
         if (pick != null && passInput != null)
             passInput.text = pick.pass ?? "";

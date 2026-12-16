@@ -318,6 +318,7 @@ public class MapleCharacterRenderer : MonoBehaviour
         if (entry == null) entry = actionBook.Get(itemId, "stand2", 0);
         // 少数装备（部分现金武器/鞋）没有 stand1 帧，用 walk1 兜底，至少能看见。
         if (entry == null) entry = actionBook.Get(itemId, "walk1", 0);
+        if (entry == null) entry = actionBook.Get(itemId, "walk2", 0);
         if (entry == null) entry = standBook.Get(itemId);
         if (entry == null) return;
 

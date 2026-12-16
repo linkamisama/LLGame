@@ -43,7 +43,13 @@ public class MapActor : MonoBehaviour
     private Color baseColor = Color.white;
 
     public System.Action<int> reportHit;
-    private Vector3 serverTarget;
+    // 服务器大约每 150ms 发送一个位置。用同一段的起点、终点和时钟匀速插值。
+    private const float SnapshotPeriod = 0.15f;
+    // 留约 1.5 个 60Hz 画面帧的余量，降低网络抖动造成的到点停顿，不越过服务端终点。
+    private const float JitterMargin = 0.025f;
+    private Vector3 segmentStart, serverTarget;
+    private float snapshotTime, segmentDuration;
+    private bool targetRight;
     private bool synced;
 
     public void Offline()
@@ -65,11 +71,33 @@ public class MapActor : MonoBehaviour
     public void SyncPosition(int x, int y, bool right, int health)
     {
         if (!gameObject.activeInHierarchy) return;
-        serverTarget = new Vector3(x / GameMapView.PixelsPerUnit, -y / GameMapView.PixelsPerUnit, 0);
-        if (!synced || (!alive && health > 0) || (serverTarget-transform.localPosition).sqrMagnitude > 1f)
-            transform.localPosition = serverTarget;
+        float now = Time.unscaledTime;
+        var target = new Vector3(x / GameMapView.PixelsPerUnit, -y / GameMapView.PixelsPerUnit, 0f);
+        float interval = now - snapshotTime;
+        bool reset = !synced || (!alive && health > 0) || interval > 0.75f ||
+                     (target - transform.localPosition).sqrMagnitude > 1f;
+        if (reset)
+        {
+            transform.localPosition = target;
+            segmentDuration = SnapshotPeriod + JitterMargin;
+        }
+        else
+        {
+            // 收包时先采样旧轨迹。避免 Update 的执行顺序让这一帧没有位移。
+            if (alive) SamplePosition(now);
+            // 短时间内收到多个积压包时保留原来的播放节奏。
+            if (interval >= 0.08f && interval <= 0.35f)
+                segmentDuration = Mathf.Lerp(segmentDuration,
+                    Mathf.Max(SnapshotPeriod, interval) + JitterMargin, 0.2f);
+        }
+        snapshotTime = now;
+        segmentStart = transform.localPosition;
+        serverTarget = target;
+        targetRight = right;
         synced = true;
-        SetFacing(right);
+        // 在巡逻端点，转向标记随终点提前到达。走到端点再转身。
+        SetFacing(alive && !reacting && Mathf.Abs(target.x - segmentStart.x) > 0.005f
+            ? target.x > segmentStart.x : right);
         hp = health;
         if (alive == (health > 0)) return;
         StopAllCoroutines();
@@ -279,23 +307,30 @@ public class MapActor : MonoBehaviour
         SetFacing(true);
     }
 
+    private void SamplePosition(float now)
+    {
+        float t = (now - snapshotTime) / segmentDuration;
+        transform.localPosition = Vector3.Lerp(segmentStart, serverTarget, t);
+        if (t >= 1f && (transform.localScale.x < 0f) != targetRight) SetFacing(targetRight);
+    }
+
     // ---------------------------------------------------------------- 帧播放
     private void Update()
     {
-        if (reacting) return;
-        if (synced)
-            transform.localPosition = Vector3.Lerp(transform.localPosition, serverTarget, 1f - Mathf.Exp(-17f * Time.deltaTime));
-        else if (patrolling) UpdatePatrol();
-        if (frames == null || frames.Count <= 1 || sr == null) return;
+        // 受击只暂停本地巡逻。在线位移由服务器决定，受击和死亡的帧时钟仍需推进。
+        if (synced && alive) SamplePosition(Time.unscaledTime);
+        else if (!synced && patrolling && !reacting && alive) UpdatePatrol();
+        if (frames == null || frames.Count <= 1 || sr == null || !sr.enabled) return;
+        if (!looping && index >= frames.Count - 1) return;
 
         float delay = FrameDelay();
         timer += Time.deltaTime;
         while (timer >= delay)
         {
             timer -= delay;
-            if (!looping && index >= frames.Count - 1) break;
             index = (index + 1) % frames.Count;
             Show();
+            if (!looping && index >= frames.Count - 1) break;
             delay = FrameDelay();
         }
     }

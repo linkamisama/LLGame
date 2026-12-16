@@ -16,7 +16,6 @@ public sealed class SampleSceneClient : GameClient
 
     protected override void Awake()
     {
-        enterMapOnLogin = true;
         entryMapId = 100000000;
         base.Awake();
     }

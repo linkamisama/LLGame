@@ -49,11 +49,9 @@ public class GameMapBootstrap : MonoBehaviour
         return true;
     }
 
-    /// <summary>是否画「回桌宠」按钮（GameClient 打开地图模式时用）。</summary>
-    public bool showExitButton;
-
-    /// <summary>点「回桌宠」时回调。</summary>
-    public System.Action onExitRequested;
+    private MapModeMenu modeMenu;
+    private MapPetWindow petMask;
+    private bool petMode;
 
     private GameMapView view;
     private PlayerWalker walker;
@@ -78,6 +76,7 @@ public class GameMapBootstrap : MonoBehaviour
     private Text talkBody;
 
     private MapBagUI bag;
+    private MapInventory inventory;
     private MapCashShop shop;
     [System.NonSerialized] public GameClient client;
     private MapOnline online;
@@ -138,6 +137,11 @@ public class GameMapBootstrap : MonoBehaviour
     {
         externalLook = look;
         if (look != null) activeLook = look;
+        if (stats != null && activeLook != null && client != null)
+        {
+            inventory = new MapInventory(stats, activeLook, client.MapInventoryKey);
+            bag?.Bind(inventory);
+        }
         if (animator != null && activeLook != null)
         {
             animator.Configure(activeLook);
@@ -215,7 +219,6 @@ public class GameMapBootstrap : MonoBehaviour
         dollRenderer = renderer;
         animator = canvasGo.AddComponent<MapleCharacterAnimator>();
         activeLook = externalLook != null ? externalLook : BuildDefaultLook();
-        animator.Configure(activeLook);
         // 技能特效和纸娃娃共用这张 1:100 的世界空间 Canvas：
         // WZ 的 origin（脚下）/ 手部锚点都是画布像素，直接对得上。
         effectPlayer = canvasGo.AddComponent<SkillEffectPlayer>();
@@ -227,7 +230,8 @@ public class GameMapBootstrap : MonoBehaviour
         skills = root.AddComponent<PlayerSkills>();
         stats = root.AddComponent<PlayerStats>();
         stats.Configure(initialStats);
-        stats.ApplyEquipment(activeLook);
+        inventory = new MapInventory(stats, activeLook, client?.MapInventoryKey);
+        animator.Configure(activeLook);
         view.BindPlayerCanvas(canvas);
 
         follow = gameObject.AddComponent<MapCameraFollow>();
@@ -319,17 +323,26 @@ public class GameMapBootstrap : MonoBehaviour
         prompt.raycastTarget = false;
 
         skillUI = new MapSkillUI(hudCanvas, font, skills, effectPlayer, ToggleSkills);
-        gmUI = new MapGmUI(hudCanvas, font, stats, OnGmChanged);
+        gmUI = new MapGmUI(hudCanvas, font, stats, OnGmChanged, () =>
+        {
+            string result = inventory.GrantTopEquipment();
+            bag?.ShowEquipmentTab();
+            return result;
+        });
         BuildGmButton(font);
 
         if (client != null) online = new MapOnline(client, view, walker, animator, hudCanvas, font, cam);
-        if (showExitButton) BuildExitButton(font);
+        if (client != null)
+        {
+            modeMenu = new MapModeMenu(transform, cam, font, SwitchDisplayMode);
+            BuildModeButton(font);
+        }
 
         BuildTalkPanel(font);
 
         // 背包 / 装备（I 开关）
         bag = gameObject.AddComponent<MapBagUI>();
-        bag.Build(hudCanvas, font, stats, activeLook, EquipItem, () => OpenShop(true));
+        bag.Build(hudCanvas, font, stats, inventory, ToggleBag, EquipmentChanged, () => OpenShop(true));
         shop = new MapCashShop(hudCanvas, font, () => OpenShop(false), CloseShop,
             () => animator.Configure(activeLook));
     }
@@ -361,6 +374,9 @@ public class GameMapBootstrap : MonoBehaviour
 
     private void OnDisable()
     {
+        modeMenu?.Close();
+        if (petMode) SwitchDisplayMode(false);
+        bag?.Close();
         gmUI?.Close();
         skillUI?.Close();
         online?.Leave();
@@ -452,6 +468,7 @@ public class GameMapBootstrap : MonoBehaviour
         btn.onClick.AddListener(() =>
         {
             skillUI?.Close();
+            bag?.Close();
             gmUI?.Toggle();
         });
 
@@ -471,9 +488,9 @@ public class GameMapBootstrap : MonoBehaviour
         text.raycastTarget = false;
     }
 
-    private void BuildExitButton(Font font)
+    private void BuildModeButton(Font font)
     {
-        var go = new GameObject("ExitMapButton", typeof(RectTransform), typeof(Image), typeof(Button));
+        var go = new GameObject("DesktopModeButton", typeof(RectTransform), typeof(Image), typeof(Button));
         go.transform.SetParent(hudCanvas, false);
         var rt = go.GetComponent<RectTransform>();
         rt.anchorMin = rt.anchorMax = new Vector2(1f, 1f);
@@ -485,10 +502,8 @@ public class GameMapBootstrap : MonoBehaviour
         img.color = new Color(0.12f, 0.14f, 0.18f, 0.92f);
         var btn = go.GetComponent<Button>();
         btn.targetGraphic = img;
-        btn.onClick.AddListener(() =>
-        {
-            if (onExitRequested != null) onExitRequested();
-        });
+        btn.navigation = new Navigation { mode = Navigation.Mode.None };
+        btn.onClick.AddListener(() => SwitchDisplayMode(true));
 
         var textGo = new GameObject("Text", typeof(RectTransform), typeof(Text));
         textGo.transform.SetParent(go.transform, false);
@@ -502,7 +517,7 @@ public class GameMapBootstrap : MonoBehaviour
         text.fontSize = 20;
         text.alignment = TextAnchor.MiddleCenter;
         text.color = Color.white;
-        text.text = "回桌宠";
+        text.text = "桌宠模式";
         text.raycastTarget = false;
     }
 
@@ -572,6 +587,7 @@ public class GameMapBootstrap : MonoBehaviour
         if (chatting) EndChat();
         CloseShop();
         gmUI?.Close();
+        bag?.Close();
         var previous = view.Map;
         mapId = newMapId;
         CloseTalk();
@@ -616,9 +632,62 @@ public class GameMapBootstrap : MonoBehaviour
     }
 
     // ------------------------------------------------------------------
+    internal void SwitchDisplayMode(bool pet)
+    {
+        modeMenu?.Close();
+        if (petMode == pet || (pet && (updateBlocked || talkingNpc != null || shop.IsOpen))) return;
+        if (pet)
+        {
+            petMask = cam.GetComponent<MapPetWindow>() ?? cam.gameObject.AddComponent<MapPetWindow>();
+            if (!petMask.Prepare())
+            {
+                petMask.enabled = false;
+                view.ShowText(PlayerWorld() + Vector3.up, "当前设备无法显示桌宠遮罩", Color.yellow);
+                return;
+            }
+            if (chatting) EndChat();
+            bag?.Close();
+            skillUI?.Close();
+            gmUI?.Close();
+        }
+        petMode = pet;
+        if (petMask != null) petMask.enabled = pet;
+        follow.PetFocus = pet;
+        follow.Snap();
+        hudCanvas.gameObject.SetActive(!pet);
+        if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(null);
+        client?.ApplyMapWindow(pet);
+    }
+
+    private bool updateBlocked, restorePetAfterUpdate;
+    internal void SetUpdateBlocked(bool blocked)
+    {
+        if (blocked)
+        {
+            modeMenu?.Close();
+            if (petMode)
+            {
+                restorePetAfterUpdate = true;
+                SwitchDisplayMode(false);
+            }
+        }
+        updateBlocked = blocked;
+        if (!blocked && restorePetAfterUpdate)
+        {
+            restorePetAfterUpdate = false;
+            SwitchDisplayMode(true);
+        }
+        if (walker != null) walker.SetInputBlocked(blocked || chatting || talkingNpc != null || (shop != null && shop.IsOpen));
+    }
+
     private void Update()
     {
         if (view == null || walker == null) return;
+        if (updateBlocked)
+        {
+            if (!walker.InputBlocked) walker.SetInputBlocked(true);
+            return;
+        }
 
         if (shop != null && shop.IsOpen)
         {
@@ -635,6 +704,15 @@ public class GameMapBootstrap : MonoBehaviour
             return;
         }
 
+        modeMenu?.Tick(petMode, PlayerWorld());
+        if (petMode)
+        {
+            // 保持地图模拟、拾取和联网，避免打开不可见的地图面板。
+            walker.ConsumeNpcRequest();
+            walker.ConsumePortalRequest();
+            CollectDrops();
+            return;
+        }
         if (online != null && online.InputTick())
         {
             if (!chatting)
@@ -654,14 +732,10 @@ public class GameMapBootstrap : MonoBehaviour
         if (Input.GetKeyDown(KeyCode.Escape))
         {
             if (gmUI != null && gmUI.IsOpen) gmUI.Close();
+            else if (bag != null && bag.IsOpen) bag.Close();
             else skillUI?.Close();
         }
-        if (Input.GetKeyDown(KeyCode.I) && bag != null)
-        {
-            gmUI?.Close();
-            skillUI?.Close();
-            bag.Toggle();
-        }
+        if (Input.GetKeyDown(KeyCode.I)) ToggleBag();
         if (Input.GetKeyDown(KeyCode.F9)) DumpDebugStatus();
 
         // TransparentWindow 会把所有相机的背景刷成「透明黑」，地图模式下会看起来全黑，
@@ -708,6 +782,7 @@ public class GameMapBootstrap : MonoBehaviour
         view.CollectMesos(origin, amount =>
         {
             stats.AddMesos(amount);
+            bag?.RefreshMoney();
             view.ShowText(origin + Vector3.up * 1.2f, "+" + amount + " 金币",
                 new Color(1f, 0.9f, 0.45f));
         });
@@ -715,6 +790,8 @@ public class GameMapBootstrap : MonoBehaviour
         {
             if (drop == null) return;
             stats.AddItem(drop.ItemId, drop.ItemName);
+            inventory.Save();
+            bag?.Refresh();
             string label = string.IsNullOrEmpty(drop.ItemName) ? "道具" : drop.ItemName;
             view.ShowText(origin + Vector3.up * 1.5f, "拾取：" + label,
                 new Color(0.75f, 0.95f, 1f));
@@ -744,43 +821,20 @@ public class GameMapBootstrap : MonoBehaviour
         }
     }
 
-    /// <summary>把背包里的一件装备换上：旧的回背包，数值/纸娃娃/技能动作全部重算。</summary>
-    private void EquipItem(int itemId)
+    private void ToggleBag()
     {
-        if (activeLook == null || stats == null) return;
-        ItemCatalog.ItemInfo info;
-        if (!ItemCatalog.TryGet(itemId, out info) || info == null) return;
-        int slot = SlotOf(info.slot);
-        if (slot < 0) return;
-        if (!ItemCatalog.HasArt(itemId))
-        {
-            view.ShowText(PlayerWorld() + Vector3.up * 1.4f, "这件装备没有素材", new Color(1f, 0.6f, 0.6f));
-            return;
-        }
-        if (stats.CountOf(itemId) <= 0) return;
-        if (info.reqLevel > 0 && stats.level < info.reqLevel)
-        {
-            view.ShowText(PlayerWorld() + Vector3.up * 1.4f, "需要等级 " + info.reqLevel,
-                new Color(1f, 0.65f, 0.55f));
-            return;
-        }
-        if (activeLook.GetSlot(slot) == itemId) return;
+        if (updateBlocked || talkingNpc != null || (shop != null && shop.IsOpen)) return;
+        if (chatting) EndChat();
+        gmUI?.Close();
+        skillUI?.Close();
+        bag?.Toggle();
+    }
 
-        int old = activeLook.GetSlot(slot);
-        activeLook.SetSlot(slot, itemId);
-        stats.RemoveItem(itemId);
-        if (old > 0)
-        {
-            string oldName = ItemCatalog.NameOf(old);
-            stats.AddItem(old, string.IsNullOrEmpty(oldName) ? old.ToString() : oldName);
-        }
-
-        stats.ApplyEquipment(activeLook);
-        if (animator != null) animator.Configure(activeLook);
-        if (combat != null) combat.Configure(view, walker, animator, activeLook, stats);
+    private void EquipmentChanged()
+    {
+        animator.Configure(activeLook);
+        combat.Configure(view, walker, animator, activeLook, stats);
         ConfigureSkills();
-        if (bag != null) bag.Refresh();
-        view.ShowText(PlayerWorld() + Vector3.up * 1.4f, "装备：" + info.name, new Color(0.8f, 0.95f, 1f));
     }
 
     private void OnActorKilled(MapActor actor)    {
@@ -805,6 +859,7 @@ public class GameMapBootstrap : MonoBehaviour
     // ------------------------------------------------------------------
     private void OpenTalk(MapActor npc)
     {
+        bag?.Close();
         string name;
         IList<string> lines;
         if (!NpcTalkBook.TryGet(npc.NpcId, out name, out lines))

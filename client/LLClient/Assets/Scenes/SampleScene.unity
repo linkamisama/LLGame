@@ -343,11 +343,10 @@ MonoBehaviour:
   chatOpacity: 0.82
   resetChatOpacityOnStart: 0
   uiRoot: {fileID: 1208435715}
-  enterMapOnLogin: 1
   entryMapId: 100000000
   entryMapZoom: 1
-  mapWindowWidth: 960
-  mapWindowHeight: 600
+  mapWindowWidth: 1200
+  mapWindowHeight: 800
 --- !u!1001 &1208435714
 PrefabInstance:
   m_ObjectHideFlags: 0

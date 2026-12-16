@@ -29,7 +29,7 @@ if ($ver -notmatch '^\d+\.\d+\.\d+$' -or !$code.Contains(('ClientVersion = "' + 
 $editor = (Get-Content -LiteralPath "$proj\ProjectSettings\ProjectVersion.txt" -First 1).Split(' ')[1]
 $unity = "C:\Program Files\$editor\Editor\Unity.exe"
 if (!(Test-Path -LiteralPath $unity)) { throw "Missing editor $unity" }
-$out = Join-Path $root "LocalBuild\$ver-$run"
+$out = Join-Path $stage "Player"
 $null = New-Item -ItemType Directory -Path $out
 $env:LL_SUBMIT_OUT = $out
 Write-Host "Unity $editor | $out | $log"
@@ -60,5 +60,7 @@ foreach ($file in @('LLClient.exe','UnityPlayer.dll','LLClient_Data\Managed\Asse
 }
 if ((Get-Content "$out\version.txt" -Raw).Trim() -ne $ver) { throw 'Build version mismatch' }
 if ((git write-tree) -ne $tree -or (git rev-parse HEAD) -ne $base) { throw 'Git index or HEAD changed during build' }
+& "$PSScriptRoot\PublishLocalBuild.ps1" -Stage $stage
+$out = Join-Path $root "LocalBuild"
 [pscustomobject]@{ Base=$base; Tree=$tree; Version=$ver; Output=$out; Log=$log } | ConvertTo-Json | Set-Content "$stage\result.json" -Encoding utf8
 Get-Content -LiteralPath "$stage\result.json"

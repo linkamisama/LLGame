@@ -18,12 +18,26 @@ public class MapCameraFollow : MonoBehaviour
     /// <summary>视口尺寸（屏幕像素 / Canvas 单位 = 地图像素）。由 Bootstrap 每帧刷新。</summary>
     public Vector2 ViewportSize = new Vector2(960f, 540f);
 
+    public bool PetFocus { get; set; }
+
     private Vector2 current;
     private bool initialised;
 
     private void LateUpdate()
     {
         if (view == null || target == null || view.Map == null || cam == null) return;
+
+        if (PetFocus)
+        {
+            // 椭圆相对于脚底固定，不受地图边界、普通镜头缓动和地图缩放影响。
+            var center = target.Position - new Vector2(0f, 34f);
+            view.SetCamera(center.x, center.y);
+            cam.transform.position = new Vector3(center.x / GameMapView.PixelsPerUnit,
+                -center.y / GameMapView.PixelsPerUnit, -10f);
+            cam.orthographicSize = Mathf.Max(1, Screen.height) /
+                (2f * Mathf.Max(0.01f, MapPetWindow.PixelScale) * GameMapView.PixelsPerUnit);
+            return;
+        }
 
         float zoom = Mathf.Max(0.01f, view.Zoom);
         float halfW = ViewportSize.x * 0.5f / zoom;

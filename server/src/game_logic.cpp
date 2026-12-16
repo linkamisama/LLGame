@@ -1,4 +1,5 @@
 #include "game_logic.h"
+#include <cerrno>
 
 #include <cstdlib>
 #include <ctime>
@@ -8,7 +9,6 @@
 #include <utility>
 #include <vector>
 
-#include <sys/stat.h>
 
 #include "fish_catalog.h"
 #include "packet.h"
@@ -46,6 +46,17 @@ GameLogic::GameLogic(TcpServer& server, IStorage& storage,
                        ? update_file
                        : "update.txt";
     reload_update_info();
+    server_.on_tick([this]() {
+        const auto now = std::chrono::steady_clock::now();
+        if (now < next_version_check_) return;
+        next_version_check_ = now + std::chrono::seconds(1);
+        const auto before = version_body();
+        reload_update_info();
+        const auto after = version_body();
+        if (after == before) return;
+        log("update", "broadcast version " + update_.version);
+        server_.broadcast(S2C_VERSION_INFO, after);
+    });
     if (update_.version.empty()) {
         log("update", "no version registered (" + update_file_ + ")");
     } else {
@@ -58,24 +69,16 @@ GameLogic::GameLogic(TcpServer& server, IStorage& storage,
 //   1.2.5|https://.../LLClient_v1.2.5_win64.zip|修复图鉴显示\n新增版本推送|0
 // notes 里用字面量 \n 表示换行；forced=1 表示客户端必须更新。
 void GameLogic::reload_update_info() {
-    struct stat st;
-    if (stat(update_file_.c_str(), &st) != 0) {
-        if (!update_.version.empty()) {
-            log("update", "update file removed, clear version");
-            update_ = UpdateInfo{};
-        }
-        update_file_mtime_ = 0;
+    std::ifstream in(update_file_);
+    if (!in) {
+        if (errno == ENOENT) update_ = UpdateInfo{};
         return;
     }
-    if (st.st_mtime == update_file_mtime_) return;   // 没改过就不重读
-    update_file_mtime_ = st.st_mtime;
-
-    std::ifstream in(update_file_);
-    if (!in) return;
 
     UpdateInfo info;
     std::string line;
     while (std::getline(in, line)) {
+        if (line.compare(0, 3, "\xEF\xBB\xBF") == 0) line.erase(0, 3);
         if (!line.empty() && line.back() == '\r') line.pop_back();
         if (line.empty() || line[0] == '#') continue;
 
@@ -96,20 +99,20 @@ void GameLogic::reload_update_info() {
         if (f.size() > 3) info.forced = (f[3] == "1" || f[3] == "true");
         break;   // 只认第一行有效内容
     }
-    update_ = info;
-    pushed_uids_.clear();   // 版本变了，重新推给在线玩家
+    if (!in.bad()) update_ = info;
 }
 
-void GameLogic::handle_version_query(Session& session,
-                                     const std::string& /*body*/) {
-    reload_update_info();
+void GameLogic::handle_version_query(Session& session, const std::string&) {
     push_version_info(session);
 }
 
+std::string GameLogic::version_body() const {
+    return "OK|" + update_.version + "|" + update_.url + "|" +
+           update_.notes + "|" + (update_.forced ? "1" : "0");
+}
+
 void GameLogic::push_version_info(Session& session) {
-    const std::string body = "OK|" + update_.version + "|" + update_.url + "|" +
-                             update_.notes + "|" + (update_.forced ? "1" : "0");
-    server_.send_to(session.id(), S2C_VERSION_INFO, body);
+    server_.send_to(session.id(), S2C_VERSION_INFO, version_body());
 }
 
 void GameLogic::register_handlers(Dispatcher& d) {
@@ -180,7 +183,6 @@ void GameLogic::complete_login(Session& session, const std::string& name,
     log("logic", "login: " + display_name + " (uid=" + std::to_string(uid) + ")");
 
     // 登录即推一次版本，客户端拿版本号决定要不要弹更新窗
-    reload_update_info();
     push_version_info(session);
 }
 
@@ -290,24 +292,6 @@ void GameLogic::handle_move(Session& session, const std::string& body) {
 
 void GameLogic::handle_ping(Session& session, const std::string& /*body*/) {
     server_.send_to(session.id(), S2C_PONG, "");
-
-    // 心跳顺带巡检版本文件：发版后最多一分钟，在线玩家就会收到推送，
-    // 不用等他们重登。只在这 60 秒窗口里 stat 一次文件，开销可忽略。
-    const std::int64_t now = static_cast<std::int64_t>(std::time(nullptr));
-    if (now - last_push_at_ < 60) return;
-    last_push_at_ = now;
-
-    const std::string before = update_.version + (update_.forced ? "!1" : "!0");
-    const std::time_t before_mtime = update_file_mtime_;
-    reload_update_info();
-    const std::string after = update_.version + (update_.forced ? "!1" : "!0");
-    if (after == before && update_file_mtime_ == before_mtime) return;
-    if (update_.version.empty()) return;   // 撤掉版本时不用广播
-
-    log("update", "version changed -> " + update_.version + ", broadcasting");
-    server_.broadcast(S2C_VERSION_INFO,
-                      "OK|" + update_.version + "|" + update_.url + "|" +
-                          update_.notes + "|" + (update_.forced ? "1" : "0"));
 }
 
 void GameLogic::broadcast_player_list() {

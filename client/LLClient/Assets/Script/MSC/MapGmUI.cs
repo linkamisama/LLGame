@@ -24,7 +24,7 @@ internal sealed class MapGmUI
 
     public bool IsOpen => panel != null && panel.gameObject.activeSelf;
 
-    public MapGmUI(RectTransform hud, Font uiFont, PlayerStats playerStats, Action<bool> onChanged)
+    public MapGmUI(RectTransform hud, Font uiFont, PlayerStats playerStats, Action<bool> onChanged, Func<string> grantEquipment)
     {
         stats = playerStats;
         font = uiFont;
@@ -38,7 +38,8 @@ internal sealed class MapGmUI
         summary = Label(panel, "", 150, 6, 390, 32, 14, Color.white, true);
         ButtonAt(panel, "关闭", 576, 8, 68, 28, Close, 13);
         ButtonAt(panel, "一键满级（Lv." + PlayerStats.MaxLevel + "）", 16, 48, 170, 32, MaxLevel, 13);
-        Label(panel, "点击职业即切换并学习该职业全部技能（无需重新登录即可试放）", 200, 48, 444, 32,
+        ButtonAt(panel, "领取全部满级装备", 196, 48, 164, 32, () => status.text = grantEquipment(), 13);
+        Label(panel, "选择职业后自动学习该职业全部主动技能", 372, 48, 272, 32,
             13, new Color32(176, 213, 236, 255), true);
         Label(panel, "选择职业", 16, 86, 120, 24, 15, Gold, true);
         status = Label(panel, "点击上方按钮一键满级，或在下方选择职业", 16, 442, 628, 30, 13,
