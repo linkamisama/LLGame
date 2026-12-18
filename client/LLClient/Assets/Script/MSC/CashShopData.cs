@@ -14,11 +14,11 @@ public sealed class CashShopData
     [Serializable]
     public sealed class Product
     {
-        public int id, price, x, y, w, h;
+        public int id, price, x, y, w, h, page;
         public string name, slot;
         public int Slot => GameMapBootstrap.SlotOf(slot);
 
-        public Texture2D Atlas => Resources.Load<Texture2D>(MakeCharCatalog.SpriteResourcePath(slot, id));
+        public Texture2D Atlas => Resources.Load<Texture2D>(MakeCharCatalog.SpriteResourcePath(slot, id) + (page == 0 ? "" : "_" + page));
     }
 
     public Stage stage;
@@ -84,6 +84,11 @@ public sealed class CashWardrobe
     public bool Owns(int id) => owned.Contains(id);
     public bool Wearing(CashShopData.Product item) => worn[item.Slot] == item.id;
 
+    public void HideSalonAccessories()
+    {
+        worn[MapleCharacterRenderer.SlotCap] = worn[MapleCharacterRenderer.SlotWeapon] = 0;
+    }
+
     public CashWardrobe Preview()
     {
         return new CashWardrobe { worn = (int[])worn.Clone() };
@@ -113,6 +118,14 @@ public sealed class CashWardrobe
     {
         if (!Owns(item.id)) owned.Add(item.id);
         Wear(item);
+        Save();
+    }
+
+    // 沙龙只移除正在显示的点装发型，保留所有权和其他点装。
+    public void RevealHair()
+    {
+        if (worn[MapleCharacterRenderer.SlotHair] == 0) return;
+        worn[MapleCharacterRenderer.SlotHair] = 0;
         Save();
     }
 

@@ -7,7 +7,7 @@
 | 路径 | 用途 |
 |---|---|
 | `GameClient.cs` | 网络通信 + prefab 控件绑定 + 桌宠逻辑（单文件版，供直接引用） |
-| `LLClient/` | **完整 Unity 工程**（Assets / ProjectSettings / Packages），可直接用 Unity 打开；含做好的 prefab、场景、字体、编辑器脚本、透明窗口脚本和桌宠待机帧 |
+| `LLClient/` | **完整 Unity 工程**（Assets / ProjectSettings / Packages），可直接用 Unity 打开；含做好的 prefab、场景、字体、编辑器脚本、透明窗口脚本和纸娃娃动作数据 |
 
 `LLClient/` 是从本地 Unity 工程同步来的完整源码，`Library/`、`Build/`、`Logs/`、`UserSettings/` 等生成物已在 `.gitignore` 排除。
 
@@ -19,19 +19,24 @@
 菜单 LLGame > Build UI Prefabs
 ```
 
-它会重建三个 prefab，额外生成 `PetPanel`，并自动把 `Assets/Arts/Kuromi/Sequences/Idle_8f/` 的 8 帧绑定给场景中 `GameClient` 的 `idleFrames`。跑完再 Build/Play。
+它会重建三个 prefab，额外生成 `PetPanel`。运行时 `GameClient` 会在 `PetImage` 下创建角色纸娃娃，读取 `Resources/MSC/Character/actions.json` 播放 `stand1`；旧 Kuromi 序列帧只作为资源缺失时的兜底。
 
 ### 操作流程
 
 | 阶段 | 表现 |
 |---|---|
 | 启动 | 只显示登录页（用户名 / 密码 → 注册 / 账号登录），**没有游客功能** |
-| 登录成功 | 登录页消失，进入**桌宠态**：透明无边框小窗（360×400），置顶，播放 8 帧呼吸待机动画 |
+| 登录成功 | 登录页消失，**初始玩家直接进射手村地图**（横版地图，窗口 960×600 带边框）：角色用当前账号的纸娃娃，站在地图 pt=0 出生点，`←/A` `→/D` 走、空格/Alt 跳、`↑/W` 传送门/爬梯/对话、`Ctrl/Z` 普攻、`1~6` 技能、`I` 背包换装、Q/E 缩放、R 回出生点；升级会回写服务端，右上角「回桌宠」回桌宠态 |
+| 桌宠态 | 透明无边框小窗（360×400），置顶，播放当前角色纸娃娃的 `stand1` 站立动画 |
 | 单击宠物 | 轻微弹跳反馈（可在 Inspector 关 `reactOnClick`） |
 | 拖动宠物 | 整个窗口跟着移动 |
 | 双击宠物 | 打开聊天窗口（900×640），恢复可拉伸边框；消息日志、输入、发送、移动、Ping 都在 |
 | 聊天页「回到桌宠」 | 收起聊天，回到桌宠态 |
 | 空白处 | 鼠标事件穿透到桌面，不挡你操作其他程序 |
+
+- 不想登录后直接进地图：`GameClient` 的 `enterMapOnLogin` 取消勾选，就退回旧流程（登录后先显示桌宠）。
+- 进哪张图由 `entryMapId` 决定（默认 `100000000` 射手村），地图数据见 `Assets/GameMapPreview_README.md`。
+- 从地图点「回桌宠」回到桌宠后，**右键菜单里有「进入游戏」**可以再进地图，不用重新登录。
 
 未登录时不会连上就弹聊天，必须先登录/注册成功。
 
@@ -53,16 +58,17 @@
 ### 其他功能
 
 - **记住账号**：登录过的用户名/密码保存在本机（`SavedAccountFile`，JSON 文件），再次输入用户名开头会自动补全对应账号。
-- **打字动画**：桌宠态本机有键盘输入时切到打字循环序列，停手一小会儿后回到待机呼吸。
+- **纸娃娃动作**：桌宠使用当前账号角色的纸娃娃，默认循环 `stand1`；`MapleCharacterAnimator.Play("walk1" / "jump" / "swingO1" ...)` 可切到其他动作。
 - **输入框自适应字号**：聊天条把输入框压到 30px 高时，会自动重算字号并把内部 Text/Placeholder 的垂直溢出设为 Overflow，避免 22 号字被裁掉看不见。
 
-### 待机动画资源
+### 纸娃娃动作资源
 
-- 路径：`Assets/Arts/Kuromi/Sequences/Idle_8f/idle_00.png` ~ `idle_07.png`，316×316 真透明 PNG，8 帧正弦呼吸循环，首尾无缝。
-- 帧率默认 8 fps，Inspector 的 `idleFps` 可调（1~30）。
-- 想换动画：把新的序列帧拖进 `idleFrames` 数组即可（按文件名顺序播放）。运行时若数组为空，会尝试从 `Resources/Kuromi/Idle` 加载。
-- 工程里还有其他素材（打字、钓鱼、像素风转身/挥手等），本次桌宠只用待机那套；**所有素材已一并提交到仓库**，方便后续切换动画。
-- 库洛米是三丽鸥版权角色，**仅限个人学习/原型，公开或商用需授权**。
+- 数据：`Assets/Resources/MSC/Character/actions.json`，由 `Assets/Editor/export_character_actions.py` 从 LLGame 的 Character SpriteSheet 生成。
+- 动作：42 个（含 8 个 ghost 变体），每个动作的帧延迟在 `actions.json` 的 `actions` 段里。
+- 部位：Body / Head / Face / Hair / Coat / Pants / Shoes / Weapon，均使用现有 `Resources/MSC/Character/<Folder>/<itemId>.png` 图集。
+- 重新生成：Unity 菜单 `LLGame > Export Game Data > Export Character Actions`。
+- 验证：Unity 菜单 `LLGame > Validate Character Actions` 会逐个动作、逐帧 Apply，检查每帧是否至少出一个图层；运行游戏时在桌宠态按 `F6` 可依次切换全部动作，`F7` 回到站立。
+- 旧 Kuromi 资源仍保留，仅在 `actions.json` 或角色数据缺失时兜底；库洛米版权限制不变。
 
 ## 快速接入（直接用完整工程）
 
@@ -72,7 +78,7 @@
 
 1. 把 `GameClient.cs` 和 `TransparentWindow.cs` 拖进工程 `Assets/Scripts/`。
 2. 按下面的层级在 Unity 里搭好 UI，做成 prefab（例如 `Assets/Prefabs/LLGameUI.prefab`）。
-3. 新建空 GameObject，挂上 `GameClient`，把 prefab 拖到 Inspector 的 `uiPrefab` 字段；填 `host`（默认 `106.52.75.214`）/`port`（默认 `9000`），并拖 8 张 `idle_*.png` 到 `idleFrames`。
+3. 新建空 GameObject，挂上 `GameClient`，把 prefab 拖到 Inspector 的 `uiPrefab` 字段；填 `host`（默认 `106.52.75.214`）/`port`（默认 `9000`）。纸娃娃动作资源已包含在 `Assets/Resources/MSC/Character/`，不需要再拖 Kuromi 序列帧。
 4. 运行：启动只显示登录页；登录成功后进桌宠态；双击宠物开聊天。**没有游客功能**。
 5. EventSystem 由代码自动补，不用手动建。
 

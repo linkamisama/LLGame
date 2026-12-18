@@ -89,6 +89,8 @@ def read_skill_numbers(wzroot, wanted):
                     damage = pick("mad")
                 return {
                     "level": level,
+                    **({"rankAction": fields[f"level/{level}/action"]}
+                       if fields.get(f"level/{level}/action") else {}),
                     "mpCon": pick("mpCon") or 0,
                     "damage": damage or 0,
                     "cooltimeMs": (pick("cooltime") or 0) * 1000,

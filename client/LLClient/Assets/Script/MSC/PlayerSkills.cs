@@ -57,9 +57,18 @@ public class PlayerSkills : MonoBehaviour
         PlayerPrefs.SetInt(pointsKey + skill.id, rank);
         if (skill.Active)
         {
-            int slot = System.Array.FindIndex(bar, e => e?.id == skill.id);
-            if (slot < 0 && rank == 1) slot = System.Array.IndexOf(bar, null);
-            if (slot >= 0) bar[slot] = skill.AtLevel(rank);
+            bool bound = false;
+            for(int i=0;i<bar.Length;i++)
+                if(bar[i]?.id==skill.id)
+                {
+                    bar[i]=skill.AtLevel(rank);
+                    bound=true;
+                }
+            if(!bound && rank==1)
+            {
+                int empty=System.Array.IndexOf(bar,null);
+                if(empty>=0)bar[empty]=skill.AtLevel(rank);
+            }
         }
         SaveBar();
         return true;
@@ -106,12 +115,28 @@ public class PlayerSkills : MonoBehaviour
             invested[skill.id] = rank;
             budget -= rank;
         }
+        for (int group = 0; group < Combos.Length; group++)
+        {
+            string json = PlayerPrefs.GetString(prefKey + "combo." + group, "");
+            Combo value = null;
+            if (json.Length > 0)
+                try { value = JsonUtility.FromJson<Combo>(json); }
+                catch (System.ArgumentException) { }
+            Combos[group] = value?.ids?.Length == 3 ? value : new Combo();
+        }
+        System.Array.Clear(bindings, 0, bindings.Length);
         System.Array.Clear(bar, 0, bar.Length);
         for (int i = 0; i < bar.Length; i++)
         {
             int id = PlayerPrefs.GetInt(prefKey + i, 0);
+            if (id < 0 && id >= -Combos.Length)
+            {
+                bar[i] = First(-id - 1);
+                if (bar[i] != null) bindings[i] = -id;
+                continue;
+            }
             var saved = Learned(available.Find(e => e.id == id));
-            if (saved != null && !System.Array.Exists(bar, e => e?.id == id)) bar[i] = saved;
+            if (saved != null && RegularSlot(id)<0) bar[i] = saved;
         }
         foreach (var skill in available)
         {
@@ -121,20 +146,115 @@ public class PlayerSkills : MonoBehaviour
         }
     }
 
+    private int RegularSlot(int id)
+    {
+        for(int i=0;i<bar.Length;i++)
+            if(bindings[i]==0 && bar[i]?.id==id)return i;
+        return -1;
+    }
+
     public void Assign(Entry skill, int slot)
     {
         if (!CanUse(skill) || slot < 0 || slot >= bar.Length) return;
         skill = Learned(skill);
-        int old = System.Array.FindIndex(bar, e => e != null && e.id == skill.id);
-        if (old >= 0) bar[old] = bar[slot];
+        int old = RegularSlot(skill.id);
+        if (old >= 0 && bindings[old] == 0)
+        {
+            bar[old] = bar[slot];
+            bindings[old] = bindings[slot];
+        }
+        bindings[slot] = 0;
         bar[slot] = skill;
         SaveBar();
     }
 
     private void SaveBar()
     {
-        for (int i = 0; i < bar.Length; i++) PlayerPrefs.SetInt(prefKey + i, bar[i]?.id ?? 0);
+        for (int i = 0; i < bar.Length; i++) PlayerPrefs.SetInt(prefKey + i, bindings[i] > 0 ? -bindings[i] : bar[i]?.id ?? 0);
         PlayerPrefs.Save();
+    }
+
+    [System.Serializable]
+    public class Combo
+    {
+        public int[] ids = new int[3];
+        public string name = "";
+        public bool shout;
+    }
+
+    public readonly Combo[] Combos = new Combo[5];
+    private readonly int[] bindings = new int[6]; // 0 为单技能，1~5 为组合栏
+    public int Binding(int slot) => bindings[slot];
+    public bool EditingName { get; set; }
+    public System.Action<string> Announce;
+    private bool chaining;
+
+    public Entry ComboSkill(int group, int index)
+    {
+        int id = Combos[group].ids[index];
+        return id == 0 ? null : available.Find(e => e.id == id && CanUse(e));
+    }
+
+    private Entry First(int group)
+    {
+        for (int i = 0; i < 3; ++i)
+            if (ComboSkill(group, i) is Entry first) return Learned(first);
+        return null;
+    }
+
+    public void SaveCombo(int group)
+    {
+        PlayerPrefs.SetString(prefKey + "combo." + group, JsonUtility.ToJson(Combos[group]));
+        for (int i = 0; i < bindings.Length; ++i)
+            if (bindings[i] == group + 1)
+            {
+                bar[i] = First(group);
+                if (bar[i] == null) bindings[i] = 0;
+            }
+        SaveBar();
+    }
+
+    public void BindCombo(int group, int slot)
+    {
+        var first = First(group);
+        if (first == null || slot < 0 || slot >= bar.Length) return;
+        bar[slot] = first;
+        bindings[slot] = group + 1;
+        SaveBar();
+    }
+
+    public void UseSlot(int slot)
+    {
+        if (EditingName || chaining) return;
+        if (bindings[slot] == 0) TryCast(bar[slot]);
+        else PlayCombo(bindings[slot] - 1);
+    }
+
+    public void PlayCombo(int group)
+    {
+        if (EditingName || chaining || Casting || walker == null || walker.InputBlocked ||
+            walker.ActionLocked || stats.hp <= 0 || First(group) == null) return;
+        StartCoroutine(Sequence(group));
+    }
+
+    private IEnumerator Sequence(int group)
+    {
+        chaining = true;
+        var combo = Combos[group];
+        var sequence = (int[])combo.ids.Clone();
+        bool started = false;
+        foreach (int id in sequence)
+        {
+            if (id == 0) continue;
+            if (walker.InputBlocked || walker.Climbing || stats.hp <= 0) break;
+            TryCast(available.Find(e => e.id == id));
+            if (!Casting) break;
+            if (!started && combo.shout && !string.IsNullOrWhiteSpace(combo.name))
+                Announce?.Invoke(combo.name);
+            started = true;
+            while (Casting || walker.ActionLocked) yield return null;
+        }
+        chaining = false;
     }
 
     private void Update()
@@ -142,7 +262,7 @@ public class PlayerSkills : MonoBehaviour
         for (int i = 0; i < bar.Length; i++)
             if (Input.GetKeyDown(KeyCode.Alpha1 + i) || Input.GetKeyDown(KeyCode.Keypad1 + i))
             {
-                TryCast(bar[i]);
+                UseSlot(i);
                 return;
             }
     }
@@ -150,7 +270,7 @@ public class PlayerSkills : MonoBehaviour
     public void TryCast(Entry skill)
     {
         skill = Learned(skill);
-        if (skill == null || Casting || walker == null || view == null || view.Map == null ||
+        if (skill == null || EditingName || Casting || walker == null || view == null || view.Map == null ||
             walker.InputBlocked || walker.ActionLocked || walker.Climbing || stats.hp <= 0) return;
         float remaining = Cooldown(skill);
         if (remaining > 0 || !stats.TrySpendMp(skill.mpCon))
@@ -235,6 +355,7 @@ public class PlayerSkills : MonoBehaviour
     private void CancelCast()
     {
         StopAllCoroutines();
+        chaining = false;
         Casting = false;
         if (effects != null) effects.Stop();
         if (animator != null) animator.playRate = 1f;

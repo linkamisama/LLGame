@@ -47,10 +47,11 @@ internal sealed class MapCashShop
         image.fillCenter = false;
     }
     private static readonly string[] Tabs = { "全部", "帽子", "套服", "上衣", "裤子", "鞋子",
-                                             "披风", "饰品", "手套", "盾牌", "衣柜" };
+                                             "披风", "饰品", "手套", "盾牌", "武器", "发型", "脸型", "衣柜" };
     private static readonly string[] Slots = { "", "Cap", "Longcoat", "Coat", "Pants", "Shoes",
-                                              "Cape", "Accessory", "Glove", "Shield" };
-    private const int Closet = 10;
+                                              "Cape", "Accessory", "Glove", "Shield", "Weapon", "Hair", "Face" };
+    private static readonly int Closet = Tabs.Length - 1;
+    private InputField search;
 
     private sealed class Card
     {
@@ -105,6 +106,7 @@ internal sealed class MapCashShop
         preview = look.CopyForPreview();
         selected = null;
         stage.Show(preview);
+        search.SetTextWithoutNotify("");
         SetTab(closet ? Closet : 0);
         notice.text = "试穿不会改变当前装扮，已购时装可在背包的衣柜中查看";
         return true;
@@ -130,7 +132,7 @@ internal sealed class MapCashShop
 
     public void Tick()
     {
-        if (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.B))
+        if (Input.GetKeyDown(KeyCode.Escape) || (!search.isFocused && Input.GetKeyDown(KeyCode.B)))
         {
             close();
             return;
@@ -151,7 +153,12 @@ internal sealed class MapCashShop
         Frame(window, panelEdge);
         Frame(Box(window, "Header", 5, 3, Width - 10, 48, Panel), panelEdge);
         Label(window, "时装商城", 24, 3, 135, 46, 22, Gold);
-        Label(window, "试衣间     /     时装目录     /     我的衣柜", 165, 3, 430, 46, 15, Paper);
+        var box = Box(window, "Search", 345, 13, 350, 28, Paper);
+        search = box.gameObject.AddComponent<InputField>();
+        search.targetGraphic = box.GetComponent<Image>();
+        search.textComponent = Label(box, "", 8, 0, 334, 28, 15, Ink);
+        search.placeholder = Label(box, "搜索当前分类的名称或编号", 8, 0, 334, 28, 14, Blue);
+        search.onValueChanged.AddListener(_ => SetTab(tab));
         MakeButton(window, "退出商城  Esc", 715, 13, 132, 27, Orange, close);
         Frame(Box(window, "StageFrame", 10, 52, 324, 238, Panel), panelEdge);
         Box(window, "Catalog", 339, 127, 521, 296, new Color32(157, 176, 196, 255));
@@ -179,9 +186,9 @@ internal sealed class MapCashShop
         for (int i = 0; i < Tabs.Length; i++)
         {
             int index = i;
-            int col = i % 6;
-            float w = i < 6 ? 82 : 99;
-            tabs[i] = MakeButton(window, Tabs[i], 344 + col * (w + 4), 58 + 34 * (i / 6), w, 30,
+            int col = i % 7;
+            const float w = 69;
+            tabs[i] = MakeButton(window, Tabs[i], 344 + col * (w + 4), 58 + 34 * (i / 7), w, 30,
                 Blue, () => SetTab(index));
         }
         for (int i = 0; i < PageSize; i++)
@@ -220,10 +227,13 @@ internal sealed class MapCashShop
     {
         tab = index;
         items.Clear();
+        string query = search.text.Trim();
         foreach (var item in data.products)
         {
-            if (tab == Closet ? wardrobe.Owns(item.id) : tab == 0 || Slots[tab] == item.slot)
-                items.Add(item);
+            if (tab == Closet ? !wardrobe.Owns(item.id) : tab != 0 && Slots[tab] != item.slot) continue;
+            if (query.Length > 0 && item.name.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0
+                && !item.id.ToString().Contains(query)) continue;
+            items.Add(item);
         }
         page = Mathf.Clamp(targetPage, 0, Pages - 1);
         for (int i = 0; i < tabs.Length; i++)

@@ -3,6 +3,15 @@
 可直接跑通的 TCP 游戏服务器骨架：**select 网络层 + 粘包拆包 + 消息分发 + 逻辑层 + 内存存储**。
 单进程起步，结构已按「网关 / 逻辑」分层，后续拆进程无需重写业务逻辑。
 
+## GM 权限和存档
+
+服务端启动时读取环境变量 `LLGAME_GM_UIDS`，多个已注册账号的 UID 用英文逗号分隔，不加空格。未设置时无人拥有 GM 权限。启动时不存在的账号不会被授权。修改名单后重启服务并重新登录。不要用昵称或客户端参数授权。
+
+- 116 → 216 为 GM 聊天，发送者和接收者均按当前已登录会话的 UID 检查。
+- 124 → 224 为本人角色操作。命令为 `max`、`job|职业编号`、`equip`。服务端决定属性成长、职业范围和发放清单，保存成功后才回包。操作记录包含 UID 和命令。
+- `sync` 只读回本账号已发放的装备，普通账号也可恢复历史领取记录。数据库按账号与装备 ID 去重。普通掉落、穿戴和背包缓存仍沿用原逻辑。
+- 导出新的 ItemStats 和 SkillIndex 后，在仓库根目录运行 `python tools/export_gm_catalog.py`，同步生成服务端职业和装备清单并重新编译。装备按类型、职业要求和部分服装的性别分组，各组保留并列最高等级的全部款式。
+
 ## 目录结构
 
 ```
@@ -21,9 +30,9 @@ server/                     # 服务端代码
 │   ├── dispatcher.h        # cmd -> handler 分发
 │   ├── tcp_server.h        # 网络层
 │   ├── storage.h           # 在线玩家存储接口 + 内存实现
-│   ├── account_store.h     # 账号存储: 本地文件 + 加盐哈希
-│   ├── profile_store.h     # 玩家档案: 金币 / 图鉴 / 鱼背包，带旧格式迁移
-│   ├── fish_catalog.h      # 150 种鱼表 + 售价 + 体长区间
+│   ├── account_store.h     # 账号、登录与版本查询
+│   ├── profile_store.h     # 角色存档与装备发放
+│   ├── database.h          # libpq 参数化查询
 │   ├── sha256.h            # 自包含 SHA-256 (无第三方依赖)
 │   └── game_logic.h        # 游戏逻辑
 └── src/
@@ -50,113 +59,66 @@ server/                     # 服务端代码
 | 304 | S2C_NOTIFY | →广播 | 系统提示 |
 | 104 / 202 | PING / PONG | 双向 | 空 |
 | 105 | C2S_REGISTER | 客户端→服务端 | `用户名\|密码` |
-| 203 | S2C_REGISTER_RESP | 服务端→客户端 | `OK\|uid` 或 `ERR\|原因` |
+| 203 | S2C_REGISTER_RESP | 服务端→客户端 | `OK\|uid\|用户名\|0\|hasChar` 或 `ERR\|原因` |
 | 106 | C2S_ACCOUNT_LOGIN | 客户端→服务端 | `用户名\|密码` |
-| 204 | S2C_ACCOUNT_LOGIN_RESP | 服务端→客户端 | `OK\|uid\|用户名` 或 `ERR\|原因` |
-| 109 | C2S_FISH_CAST | 客户端→服务端 | 空 |
-| 209 | S2C_FISH_CAST_RESP | 服务端→客户端 | `OK\|waitSec\|coins\|reused` 或 `ERR\|原因` |
-| 110 | C2S_FISH_SETTLE | 客户端→服务端 | 空 |
-| 210 | S2C_FISH_RESULT | 服务端→客户端 | `OK\|fishId\|stars\|isNew\|coins\|total\|inst\|len\|maxLen\|isRecord` 或 `ERR\|too_soon\|remainSec` |
-| 111 | C2S_BAG_QUERY | 客户端→服务端 | 空 |
-| 112 | C2S_FISH_SELL | 客户端→服务端 | `inst\|<实例号>` / `all` / `<fishId>\|<count>`（旧格式） |
-| 211 | S2C_BAG_DATA | 服务端→客户端 | `OK\|coins\|dex\|bag`，或 `ERR\|原因` |
-| 212 | S2C_FISH_SELL_RESP | 服务端→客户端 | `OK\|gained\|coins\|soldCount` 或 `ERR\|原因` |
+| 204 | S2C_ACCOUNT_LOGIN_RESP | 服务端→客户端 | `OK\|uid\|用户名\|gm\|hasChar` 或 `ERR\|原因` |
 | 113 | C2S_VERSION_QUERY | 客户端→服务端 | 空 body，登录后主动查一次版本（防丢包） |
 | 213 | S2C_VERSION_INFO | 服务端→客户端 | `OK\|latest\|url\|notes\|forced`，登录成功与检测到发新版时**主动推送** |
+| 117 | C2S_CHAR_QUERY | 客户端→服务端 | 空 body，登录后查询当前账号的角色 |
+| 217 | S2C_CHAR_DATA | 服务端→客户端 | `OK\|name:female:face:hair:coat:pants:shoes:weapon:level:exp:hp:maxHp:mp:maxMp:str:dex:int:luk:ap:job:fame` 或 `ERR\|no_character` |
+| 118 | C2S_CHAR_CREATE | 客户端→服务端 | `name\|female\|face\|hair\|coat\|pants\|shoes\|weapon\|level\|exp\|hp\|maxHp\|mp\|maxMp\|str\|dex\|int\|luk\|ap\|job\|fame` |
+| 218 | S2C_CHAR_CREATE_RESP | 服务端→客户端 | `OK\|角色名` 或 `ERR\|原因` |
+| 115 | C2S_RENAME | 客户端→服务端 | 新角色名 |
+| 215 | S2C_RENAME_RESP | 服务端→客户端 | `OK\|新角色名` 或 `ERR\|原因` |
 
 > 字符串 body 只为演示清晰。**生产环境请换成 protobuf / FlatBuffers**，并按实际压测调整下面的限流参数。
 
-## 客户端版本推送（发新版流程）
+## PostgreSQL 存储
 
-服务端不硬编码版本号，读工作目录下的 `update.txt`（可用环境变量
-`LLGAME_UPDATE_FILE` 指到别处）。文件改动按 mtime 热加载，**改文件即生效，不用重启进程**。
+游戏进程以系统用户 `llgame` 运行，通过本机 Unix Socket 以同名角色访问数据库。线上不依赖账号、档案或版本文本文件。数据库不可用时，启动检查失败，运行中的写请求会返回错误，不切回文件。在线连接和临时位置保存在进程内存，角色存档的位置字段随角色一起提交。
 
-文件格式（一行，竖线分隔，`#` 开头为注释）：
+| 表 | 用途 |
+|---|---|
+| `accounts` | 用户名唯一，UID 由数据库分配，兼容已有盐和密码摘要 |
+| `wallets` | 每个账号一条余额记录。注册时和账号在同一条 SQL 中写入 |
+| `characters` | 每账号一个角色，包括属性、外观和地图位置。保存按 UID 和 revision 更新 |
+| `equipment_grants` | GM 发放清单。UID 与物品 ID 的联合主键防止重复发放 |
+| `client_releases` | 版本登记历史，服务端每秒读取最新一条 |
+| `schema_migrations` | 已完成的数据迁移版本 |
 
-```
-1.2.5|https://github.com/linkamisama/LLGame/releases/download/v1.2.5/LLClient_v1.2.5_win64.zip|修复图鉴遮挡\n新增版本推送|0
-```
+### 部署与校验
 
-| 字段 | 说明 |
-| --- | --- |
-| version | 最新版本号，空文件 = 不推送 |
-| url | win64 zip 直链，客户端点了才开始下 |
-| notes | 更新说明，换行写字面量 `\n`，客户端会还原成换行 |
-| forced | `1` = 强制更新（客户端不给「稍后」），`0` = 可选 |
+日常使用根目录的服务端编译部署脚本。数据库迁移仅运行一次，已完成切换的服务器只需使用 Verify。
 
-推送时机：
-1. 账号/游客登录成功 → 点对点推一次；
-2. 客户端每 60 秒心跳 → 服务端顺带 stat 一次文件，版本或 forced 变了就 `broadcast` 给所有在线玩家，**在线玩家一分钟内就能收到**。
-
-发版操作（服务器上）：
-
-```bash
-# 1. 先把 zip 传到 GitHub Release，拿到直链
-# 2. 覆盖 update.txt 即可，无需重启
-echo '1.2.5|https://.../LLClient_v1.2.5_win64.zip|修复图鉴显示|0' | sudo tee /opt/LLGame/update.txt
+```powershell
+.\server\deploy_server.ps1 -DatabaseStep Verify
 ```
 
-客户端收到 213 后自己比版本号（`ClientVersion`），更高才弹更新窗；同版本静默忽略。
-客户端启动时还会兜底查一次 GitHub Release，服务端已推过有效版本号就跳过。
+旧服首次迁移按 Install、Check、Cutover 的顺序执行。Install 配置 PostgreSQL 及低权限角色。Check 保持服务在线，在可回滚事务内导入数据，逐行比对并验证注册、创角、旧版本写入拦截和装备去重。Cutover 先重复预检，再停服读取最新数据并提交，切到新进程后检查端口、数据库连接和角色读取。
 
-## 账号系统（本地存盘，不入库）
+保留原始 accounts.txt、profiles.txt、update.txt 与旧二进制。旧档仅代表切换时的数据，不能恢复切换后的进度。新库不导入鱼背包、图鉴和鱼实例计数，历史金币余额保留。旧协议 109–112 已停用。客户端普通地图背包缓存不属于本次服务端旧档。
 
-账号数据保存在服务端启动目录下的 `accounts.txt`，每行一条：
+### 版本登记
 
-```
-uid|用户名|salt_hex|sha256_hex
-1|alice|9f2c...|b3d1...
-```
-
-- **密码不明文落盘**：存的是 `SHA-256(盐 + ":" + 密码)`，盐为每账号随机 16 字节。
-- 用户名规则：3–32 位字母/数字/下划线；密码：6–64 字符，禁止 `|` 和控制字符。
-- 注册成功后服务端**直接视为已登录**（不必再发一次登录包）。
-- 服务重启后账号仍在（从文件加载）。
-- 启动可指定账号文件路径：`./game_server 9000 /path/to/accounts.txt`。
-
-> **安全提醒**：自带 SHA-256 + 盐仅用于本地示例，能防明文泄露和彩虹表，但**抗暴力破解能力有限**。正式上线请改为 argon2id / bcrypt / scrypt，并把密码传输放到 TLS 之后。
+使用 `deploy_server.ps1 -RegisterClientVersion` 登记已验证的发布包。脚本向 client_releases 追加版本号、下载地址、说明和强制更新标记。游戏账号只有读取权限。
 
 ### 客户端怎么用（Unity）
 
 Inspector 里取消 `autoGuestLogin`，在账号区填用户名/密码，点「注册」或「账号登录」；保持勾选则连接后自动游客登录。
 
-## 钓鱼：图鉴与背包
+### 角色档案
 
-两者是**两套独立数据**，最容易写错的地方就在这：
+每个账号只能有一个角色。账号登录回包的第 5 段 `hasChar` 告诉客户端有没有角色：`0` 会先打开创角界面，
+`1` 才会拉取 217 角色数据并进入游戏。角色名和登录账号名分开，聊天、排行榜、玩家列表
+显示的都是角色名。
 
-| | 存什么 | 卖鱼影响 |
-|---|---|---|
-| 图鉴 `dex` | 每种鱼一条记录：累计钓到条数、首次钓到时间、历史最大体长 | **完全不动** |
-| 背包 `bag` | 每条鱼一个实例：实例号、鱼种、体长、上钩时间 | 卖掉就少一条 |
-
-同一种鱼钓两条，背包里就是两个实例、两个不同长度；图鉴里仍是一条记录，只把累计数 +1、最大体长刷新。
-
-- **长度**统一用 `厘米 × 10` 的整数（`len_cm10`，425 表示 42.5cm），避免浮点。
-- 体长按星级区间随机：1★ 4–30cm、2★ 8–55、3★ 15–100、4★ 35–200、5★ 70–450；另有 12% 概率出「大物」，在基础上再放大 15%~35%。
-- **鱼种与长度在抛竿时就定死**，和等待秒数一起由服务端裁决；结算只校验服务器时间是否真的到了。重复抛竿不会重新随机（回包里 `reused=1`），改客户端改不了这一竿的渔获。
-- 背包售出单价仍按星级；长度目前只记录与展示，不参与定价。
-
-档案文件 `profiles.txt`（默认启动目录，可用第三个命令行参数指定）：
+创角字段（21 段）：
 
 ```
-uid|coins|nextInst|dex|bag
-1|120|8|10019:1:1796285849:425;10027:3:1796285865:880|3:10019:425:1796285849;4:10027:880:1796285865
+name|female|face|hair|coat|pants|shoes|weapon|level|exp|hp|maxHp|mp|maxMp|str|dex|int|luk|ap|job|fame
 ```
 
-- `dex`：`fishId:count:firstTs:maxLenCm10`，多条用 `;` 分隔
-- `bag`：`inst:fishId:lenCm10:caughtTs`，多条用 `;` 分隔
-- 旧的 3 段格式（`uid|coins|fishId:count:firstTs;...`）**会自动迁移**：按旧数量补出实例，长度取该星级中位值，不用手工改线上档案。
-
-典型交互：
-
-```
-C2S 109                    ->  S2C 209  OK|12|120|0         # 等 12 秒
-C2S 110 (12 秒后)          ->  S2C 210  OK|10019|5|1|120|1|3|425|425|1
-                                        # 5星 10019, 新收录, 42.5cm, 破纪录, 实例号 3
-C2S 111                    ->  S2C 211  OK|120|dex|bag
-C2S 112  inst|3            ->  S2C 212  OK|200|320|1        # 单条卖出
-C2S 112  all               ->  S2C 212  OK|...|...|N        # 全部卖出（图鉴不受影响）
-```
+创角时服务端校验初始等级为 10、职业在一转列表内，四维之和为 70。
 
 ## 限流与心跳（防刷 / 防慢速攻击）
 
@@ -199,7 +161,41 @@ LLGAME_MAX_OUT_KB=2048 \
 - 服务端 `journalctl -u llgame -f` 应能看到 `login: xxx` 记录；
 - 具体步骤见 `client/README.md`。
 
-## 一、本地编译运行
+## 一、Windows 一键编译并部署
+
+仓库根目录双击 `服务端编译部署.bat`，或命令行：
+
+```bat
+服务端编译部署.bat
+服务端编译部署.bat -SkipLocalBuild
+服务端编译部署.bat -ServerHost 1.2.3.4 -RemoteUser root
+服务端编译部署.bat -Bootstrap        REM 首次部署：装依赖 + 注册 systemd
+```
+
+默认目标（在 `server/deploy_server.ps1` 顶部可改）：
+
+| 项 | 默认值 |
+|---|---|
+| 服务器 | `106.52.75.214` |
+| SSH 用户 | `ubuntu` |
+| SSH Key | `%USERPROFILE%\.ssh\id_llgame` |
+| 远程目录 | `/opt/LLGame` |
+| 服务名 | `llgame` |
+| 游戏端口 | `9000` |
+
+若已配置本地 PostgreSQL SDK，先使用 `build.bat` 检查编译。随后 上传 `CMakeLists.txt/include/src` 到远程临时目录 →
+远程 Release 编译 → `systemctl restart llgame` → 打印状态和最近日志。
+
+安全点：
+
+- 只覆盖源码，不会动 `accounts.txt` / `profiles.txt` / `update.txt`；
+- 远程编译失败不会重启服务，旧二进制继续跑；
+- 编译前会把旧 `build/game_server` 备份为 `build/game_server.prev`；
+- 首次部署用 `-Bootstrap`，之后日常更新直接双击即可。
+
+## 二、本地编译运行
+
+需安装 libpq 开发包并配置独立的测试数据库。Windows 下可设置 PostgreSQL_ROOT 和 PATH 指向 PostgreSQL SDK 与 bin 目录。通过环境变量 `LLGAME_DATABASE` 指定测试连接，数据库应已应用 database/schema.sql。先用 `game_server --check-db` 验证读取权限和档案兼容性。
 
 ### Windows（推荐：MinGW-w64 + VSCode）
 
@@ -233,7 +229,7 @@ cmake --build . --config Release
 ### Linux / 云服务器
 
 ```bash
-sudo apt update && sudo apt install -y g++ cmake make git
+sudo apt update && sudo apt install -y g++ cmake make git libpq-dev
 mkdir -p build && cd build
 cmake .. && make -j2
 ./game_server 9000
@@ -255,7 +251,7 @@ cmake .. && make -j2
 3. 运行场景，用 OnGUI 按钮测试发包；订阅 `OnChat`、`OnMove` 等事件驱动游戏对象。
 4. 真机连云服务器时，记得在云厂商控制台的安全组放行对应端口。
 
-## 二、上传到 GitHub
+## 三、上传到 GitHub
 
 已推送到 `https://github.com/linkamisama/LLGame`，客户端在 `client/`、服务端在 `server/`。
 
@@ -267,7 +263,7 @@ git add . && git commit -m "update xxx" && git push
 
 国内网络推送慢/失败时，可用 Gitee 做镜像；也可直接用已连接的 GitHub 工具推送。
 
-## 三、部署到云服务器
+## 四、部署到云服务器
 
 ### 买什么套餐（2026-11 活动价参考）
 
@@ -309,55 +305,10 @@ systemctl restart llgame         # 重启
 # 冒烟测试: 用两个 Unity 客户端填公网 IP + 9000, 详见 client/README.md
 ```
 
-### 手动部署（不用脚本）
-
-```bash
-sudo apt update && sudo apt install -y g++ cmake make git
-git clone https://github.com/linkamisama/LLGame.git
-cd LLGame/server
-cmake -S . -B build && cmake --build build -j2
-./build/game_server 9000
-```
-
-确认能连上后，用 systemd 守护（避免断开 SSH 就退出）：
-
-```bash
-sudo tee /etc/systemd/system/llgame.service > /dev/null <<'EOF'
-[Unit]
-Description=LLGame TCP Server
-After=network-online.target
-
-[Service]
-WorkingDirectory=/root/LLGame/server/build
-ExecStart=/root/LLGame/server/build/game_server 9000
-Restart=always
-RestartSec=3
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-sudo systemctl daemon-reload
-sudo systemctl enable --now llgame
-journalctl -u llgame -f
-```
-
-### 快速上传代码到服务器
-
-1. **GitHub 中转（推荐）**：本地 `git push` → 服务器 `git pull` → `cmake --build`。
-2. **scp 直接传**：
-   ```bash
-   scp -r ./src ./include CMakeLists.txt root@<公网IP>:/root/LLGame/server/
-   ```
-3. **rsync 增量同步**：
-   ```bash
-   rsync -avz --exclude build/ ./ root@<公网IP>:/root/LLGame/server/
-   ```
-
-## 四、下一步演进
+## 五、下一步演进
 
 1. body 换 protobuf，加版本协商与字段兼容。
 2. 网关与逻辑拆进程，中间用无锁队列 / ZeroMQ。
-3. 接入 Redis（在线状态、排行榜、匹配），MySQL 落盘。
+3. 根据负载评估异步数据库工作队列和缓存。
 4. 战斗用 UDP + KCP / 帧同步，非战斗逻辑继续走 TCP。
 5. 接入日志与监控（Prometheus + Grafana），观察 `[limit]` 触发频率并动态调参。

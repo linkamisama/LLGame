@@ -2,24 +2,13 @@
 using UnityEngine;
 using UnityEngine.UI;
 
-/// <summary>
-/// 排行榜：金币榜（最有钱的玩家）与图鉴榜（解锁鱼种最多的玩家）。
-///
-/// 数据全在服务端档案里，客户端只发 114 查询、渲染 214 的结果：
-///   OK|type|myRank|myValue|total|name:value;name:value;...
-/// 两种榜共用同一块面板和一排行，切榜只换请求类型 + 重填文字，不重建节点。
-/// </summary>
+/// <summary>金币排行榜。</summary>
 public partial class GameClient
 {
-    // 面板比图鉴窄一点：一行只有「名次 / 玩家 / 数值」三列，不需要那么宽
     const float RankPanelWidth = 420f;
     const float RankPanelHeight = 500f;
     const int RankRowCount = 12;          // 一屏 12 行（服务端给前 20，先显示前面这些）
     const float RankRowHeight = 24f;      // 22 行高 + 2 间距
-
-    // 榜类型：0 = 金币榜，1 = 图鉴榜
-    private const int RankModeCoins = 0;
-    private const int RankModeDex = 1;
 
     private GameObject rankPanel;
     private RectTransform rankList;
@@ -27,22 +16,16 @@ public partial class GameClient
     private Text rankValueHeadText;
     private Text rankMyText;
     private Text rankEmptyText;
-    private Button rankCoinsTab;
-    private Button rankDexTab;
     private readonly List<GameObject> rankRows = new List<GameObject>();
     private readonly List<Text> rankRowNo = new List<Text>();
     private readonly List<Text> rankRowName = new List<Text>();
     private readonly List<Text> rankRowValue = new List<Text>();
-    private int rankMode = RankModeCoins;
 
     // ---------------------------------------------------------------- 打开 / 关闭
 
-    /// <summary>右键菜单「排行榜…」。钓鱼中打开不收竿，宠物在下面继续演。</summary>
     private void OpenRankPanel()
     {
         HidePetMenu();
-        HideBestiaryPanel();
-        HideBackpackPanel();
         HideSettingsPanel();
         HideAboutPanel();
         HideRenamePanel();
@@ -52,7 +35,6 @@ public partial class GameClient
         rankPanel.SetActive(true);
         overlayOpenedFrame = Time.frameCount;
         overlayOpenedTime = Time.unscaledTime;
-        UpdateRankTabs();
         SetWindowMode(true, true);
         RequestRank();      // 榜单一直在变，每次打开都重新拉一次
     }
@@ -78,7 +60,7 @@ public partial class GameClient
         rankPanel = CreateOverlayPanel("RankPanel", RankPanelWidth, RankPanelHeight);
         Transform root = rankPanel.transform;
 
-        Text title = CreateMenuText(root, "Title", "排行榜", 16, TextAnchor.MiddleLeft);
+        Text title = CreateMenuText(root, "Title", "金币榜", 16, TextAnchor.MiddleLeft);
         SetRect(title.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f),
             new Vector2(16f, -36f), new Vector2(160f, -8f), new Vector2(0f, 1f));
 
@@ -87,18 +69,6 @@ public partial class GameClient
         SetRect(rankTotalText.rectTransform, new Vector2(1f, 1f), new Vector2(1f, 1f),
             new Vector2(-200f, -34f), new Vector2(-16f, -8f), new Vector2(1f, 1f));
 
-        // 切榜按钮：选中的那个更亮，切换时只改颜色，不重建
-        rankCoinsTab = MakePanelButton(root, "CoinsTab", "金币榜",
-            new Vector2(16f, RankPanelHeight - 76f),
-            new Vector2(136f, RankPanelHeight - 44f),
-            new Color(0.20f, 0.24f, 0.32f, 1f), () => SetRankMode(RankModeCoins));
-
-        rankDexTab = MakePanelButton(root, "DexTab", "图鉴榜",
-            new Vector2(146f, RankPanelHeight - 76f),
-            new Vector2(266f, RankPanelHeight - 44f),
-            new Color(0.20f, 0.24f, 0.32f, 1f), () => SetRankMode(RankModeDex));
-
-        // 列表区：顶部 86 给标题和切榜，底部 96 给「我的排名」和关闭
         Image listBg = CreateImage(root, "ListBg", new Color(0.09f, 0.10f, 0.13f, 1f), false);
         SetRect(listBg.rectTransform, Vector2.zero, Vector2.one,
             new Vector2(12f, 96f), new Vector2(-12f, -86f), new Vector2(0.5f, 0.5f));
@@ -123,7 +93,7 @@ public partial class GameClient
         BuildRankRows();
 
         // 空榜提示：一个人都没上榜时压在列表中间
-        rankEmptyText = CreateMenuText(rankList, "Empty", "还没有人上榜，先去钓几条鱼吧", 12,
+        rankEmptyText = CreateMenuText(rankList, "Empty", "还没有人上榜", 12,
             TextAnchor.MiddleCenter);
         rankEmptyText.color = new Color(0.55f, 0.59f, 0.66f, 1f);
         SetRect(rankEmptyText.rectTransform, Vector2.zero, Vector2.one,
@@ -190,30 +160,12 @@ public partial class GameClient
 
     // ---------------------------------------------------------------- 数据
 
-    private void SetRankMode(int mode)
-    {
-        if (rankMode == mode) return;
-        rankMode = mode;
-        UpdateRankTabs();
-        RequestRank();
-    }
-
-    private void UpdateRankTabs()
-    {
-        Color active = new Color(0.30f, 0.52f, 0.82f, 1f);
-        Color idle = new Color(0.20f, 0.24f, 0.32f, 1f);
-        Image coinsBg = rankCoinsTab != null ? rankCoinsTab.GetComponent<Image>() : null;
-        Image dexBg = rankDexTab != null ? rankDexTab.GetComponent<Image>() : null;
-        if (coinsBg != null) coinsBg.color = rankMode == RankModeCoins ? active : idle;
-        if (dexBg != null) dexBg.color = rankMode == RankModeDex ? active : idle;
-    }
-
     private void RequestRank()
     {
         if (rankMyText != null) rankMyText.text = "加载中…";
         for (int i = 0; i < rankRows.Count; i++) rankRows[i].SetActive(false);
         if (rankEmptyText != null) rankEmptyText.gameObject.SetActive(false);
-        Send(Cmd.C2S_RANK_QUERY, rankMode == RankModeDex ? "dex" : "coins");
+        Send(Cmd.C2S_RANK_QUERY, "coins");
     }
 
     /// <summary>214 回包："OK|type|myRank|myValue|total|name:value;name:value;..."</summary>
@@ -225,11 +177,7 @@ public partial class GameClient
         string[] parts = body.Split('|');
         if (parts.Length < 5) return;
 
-        string type = parts[1];
-        int mode = type == "dex" ? RankModeDex : RankModeCoins;
-        // 切榜切得快时旧回包可能后到，丢掉过期的
-        if (mode != rankMode) return;
-
+        if (parts[1] != "coins") return;
         int myRank, total;
         long myValue;
         int.TryParse(parts[2], out myRank);
@@ -238,7 +186,7 @@ public partial class GameClient
         string list = parts.Length > 5 ? parts[5] : "";
 
         if (rankTotalText != null) rankTotalText.text = "共 " + total + " 人";
-        if (rankValueHeadText != null) rankValueHeadText.text = mode == RankModeDex ? "解锁" : "金币";
+        if (rankValueHeadText != null) rankValueHeadText.text = "金币";
 
         string[] items = list.Length == 0 ? new string[0] : list.Split(';');
         int shown = 0;
@@ -265,7 +213,7 @@ public partial class GameClient
             rankRowNo[i].text = (i + 1).ToString();
             rankRowNo[i].color = RankNoColor(i);
             rankRowName[i].text = playerName;
-            rankRowValue[i].text = RankValueText(mode, value);
+            rankRowValue[i].text = RankValueText(value);
             rankRows[i].SetActive(true);
             shown++;
         }
@@ -276,7 +224,7 @@ public partial class GameClient
         {
             if (myRank > 0)
                 rankMyText.text = "我的排名：第 " + myRank + " 名 / 共 " + total + " 人 · "
-                    + RankValueText(mode, myValue);
+                    + RankValueText(myValue);
             else
                 rankMyText.text = "我的排名：未上榜（还没有可统计的记录）";
         }
@@ -291,9 +239,8 @@ public partial class GameClient
         return new Color(0.62f, 0.66f, 0.74f, 1f);
     }
 
-    private static string RankValueText(int mode, long value)
+    private static string RankValueText(long value)
     {
-        if (mode == RankModeDex) return value + " 种";
         return value.ToString("N0") + " 金币";
     }
 }

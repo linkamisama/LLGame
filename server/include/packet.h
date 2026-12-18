@@ -32,29 +32,7 @@ enum Cmd : std::uint16_t {
     C2S_ACCOUNT_LOGIN = 106,
     S2C_ACCOUNT_LOGIN_RESP = 204,
 
-    // 钓鱼与背包。计时与抽鱼全部在服务端裁决，客户端只负责表现。
-    // 109 -> 209: 抛竿, 回 "OK|waitSeconds|coins|resumed" 或 "ERR|原因"
-    C2S_FISH_CAST = 109,
-    S2C_FISH_CAST_RESP = 209,
-    // 110 -> 210: 结算, 回
-    //   "OK|fishId|stars|isNew|coins|totalCaught|instId|lenCm10|maxLenCm10|isRecord"
-    //   isNew   = 该种鱼是否首次收录（图鉴）
-    //   isRecord= 本竿是否刷新该种历史最大长度
-    //   或 "ERR|too_soon|remainSeconds" / "ERR|no_cast"
-    C2S_FISH_SETTLE = 110,
-    S2C_FISH_RESULT = 210,
-    // 111 -> 211: 查档案, 回 "OK|coins|dex|bag"
-    //   dex: fishId:count:firstTs:maxLenCm10;...   图鉴（历史，卖鱼不清）
-    //   bag: inst:fishId:lenCm10:caughtTs;...      背包（每条鱼一个实例）
-    C2S_BAG_QUERY = 111,
-    S2C_BAG_DATA = 211,
-    // 112 -> 212: 卖鱼, body 三选一:
-    //   "all"          卖出整个背包
-    //   "inst|<实例号>" 卖单条（背包里点哪条卖哪条）
-    //   "fishId|count" 按种类卖最早钓到的 count 条（老接口，保留兼容）
-    //   回 "OK|gainedCoins|coins|soldCount"
-    C2S_FISH_SELL = 112,
-    S2C_FISH_SELL_RESP = 212,
+    // 109-112 retired. Do not reuse with old clients.
     // 113 -> 213: 版本查询 / 服务器主动推送。body:
     //   "OK|latest|downloadUrl|notes|forced"
     //   latest  最新版本号（"1.2.5"），空表示没有登记新版本
@@ -74,11 +52,15 @@ enum Cmd : std::uint16_t {
     // 115 -> 215: 改名（角色名），回 "OK|新名字" 或 "ERR|原因"
     C2S_RENAME = 115,
     S2C_RENAME_RESP = 215,
+    C2S_GM_CHAT = 116, S2C_GM_CHAT = 216,
+    C2S_GM_ACTION = 124, S2C_GM_RESULT = 224,
     // 120 -> 220: 地图里打怪升级后回写角色数值（等级/经验/HP/MP/四维/AP/职业）
     //   body: "level|exp|hp|maxHp|mp|maxMp|str|dex|int|luk|ap|job[|mapId|x|y]"
     //   回 "OK|level|exp" 或 "ERR|原因"
     C2S_SAVE_CHAR = 120,
     S2C_SAVE_CHAR_RESP = 220,
+    // 125 -> 225: 美发店，发送目标发型 ID，回 OK|uid|发型ID 或 ERR|uid|原因
+    C2S_SALON = 125, S2C_SALON_RESULT = 225,
     C2S_MAP_STATE = 121, C2S_MAP_HIT = 122, C2S_CHANNEL = 123,
     S2C_MAP_SELF = 321, S2C_MAP_PEER = 322, S2C_MAP_LEAVE = 323,
     S2C_MAP_MOBS = 324, S2C_MAP_DAMAGE = 325, S2C_CHANNEL = 326, S2C_MAP_CONTACT = 327,

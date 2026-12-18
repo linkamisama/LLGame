@@ -101,6 +101,39 @@ public static class LLGameDataExporter
         StartNext();
     }
 
+    [MenuItem("LLGame/Export Game Data/Export Character Actions", false, 23)]
+    public static void RunCharacterActions()
+    {
+        if (_process != null && !_process.HasExited)
+        {
+            Debug.LogWarning("[LLGameExporter] 已有导出任务在运行，请先取消。");
+            return;
+        }
+        if (!Directory.Exists(Source))
+        {
+            Debug.LogError("[LLGameExporter] 源目录不存在: " + Source);
+            return;
+        }
+
+        string script = Path.Combine(Application.dataPath, "Editor", "export_character_actions.py");
+        if (!File.Exists(script))
+        {
+            Debug.LogError("[LLGameExporter] 找不到纸娃娃动作导出脚本: " + script);
+            return;
+        }
+
+        string clientRoot = Path.GetDirectoryName(Application.dataPath);
+        Queue.Clear();
+        Queue.Enqueue(new ExportStep
+        {
+            Name = "纸娃娃动作 (export_character_actions.py)",
+            Exe = Python,
+            Args = Quote(script) + " --llgame " + Quote(Output) + " --client " + Quote(clientRoot),
+            WorkDir = Output
+        });
+        StartNext();
+    }
+
     [MenuItem("LLGame/Export Game Data/Cancel Running Export", false, 90)]
     public static void Cancel()
     {

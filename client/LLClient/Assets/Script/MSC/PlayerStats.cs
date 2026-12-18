@@ -201,18 +201,6 @@ public class PlayerStats : MonoBehaviour
 
     public const int MaxLevel = 200;
 
-    /// <summary>GM：直接升到满级（沿用手动升级的成长），经验清零并回满 HP/MP。</summary>
-    public void SetMaxLevel()
-    {
-        if (level > MaxLevel) level = MaxLevel;
-        while (level < MaxLevel) LevelUp();
-        exp = 0;
-        hp = maxHp;
-        mp = maxMp;
-        LastLevelUpMessage = "GM 满级 Lv." + level;
-        levelUpMessageUntil = Time.time + 3.5f;
-    }
-
     /// <summary>加经验并结算升级，返回升了几级。</summary>
     public int AddExp(int amount)
     {

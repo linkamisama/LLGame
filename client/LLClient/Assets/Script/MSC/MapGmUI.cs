@@ -6,7 +6,7 @@ using UnityEngine.UI;
 using static MapCashShop;
 
 /// <summary>
-/// 地图里的 GM 工具面板：一键满级、切换职业。
+/// 地图 GM 面板只提交操作，角色和装备以服务端回包为准。
 /// </summary>
 internal sealed class MapGmUI
 {
@@ -16,7 +16,7 @@ internal sealed class MapGmUI
     private readonly Text summary;
     private readonly Text status;
     private readonly Dictionary<int, Image> jobFills = new Dictionary<int, Image>();
-    private readonly Action<bool> changed;
+    private readonly Func<string, string> request;
     private static readonly Color Ink = new Color32(18, 38, 58, 245);
     private static readonly Color Blue = new Color32(38, 121, 171, 255);
     private static readonly Color Gold = new Color32(255, 211, 92, 255);
@@ -24,11 +24,11 @@ internal sealed class MapGmUI
 
     public bool IsOpen => panel != null && panel.gameObject.activeSelf;
 
-    public MapGmUI(RectTransform hud, Font uiFont, PlayerStats playerStats, Action<bool> onChanged, Func<string> grantEquipment)
+    public MapGmUI(RectTransform hud, Font uiFont, PlayerStats playerStats, Func<string, string> sendRequest)
     {
         stats = playerStats;
         font = uiFont;
-        changed = onChanged;
+        request = sendRequest;
 
         panel = Box(hud, "GmPanel", 0, 0, 660, 480, Ink);
         panel.anchorMin = panel.anchorMax = panel.pivot = Vector2.one * 0.5f;
@@ -37,8 +37,8 @@ internal sealed class MapGmUI
         Label(panel, "GM 工具", 16, 6, 130, 32, 21, Gold, true);
         summary = Label(panel, "", 150, 6, 390, 32, 14, Color.white, true);
         ButtonAt(panel, "关闭", 576, 8, 68, 28, Close, 13);
-        ButtonAt(panel, "一键满级（Lv." + PlayerStats.MaxLevel + "）", 16, 48, 170, 32, MaxLevel, 13);
-        ButtonAt(panel, "领取全部满级装备", 196, 48, 164, 32, () => status.text = grantEquipment(), 13);
+        ButtonAt(panel, "一键满级（Lv." + PlayerStats.MaxLevel + "）", 16, 48, 170, 32, () => status.text = request("max"), 13);
+        ButtonAt(panel, "领取全部满级装备", 196, 48, 164, 32, () => status.text = request("equip"), 13);
         Label(panel, "切换职业后按 K 分配技能点", 372, 48, 272, 32,
             13, new Color32(176, 213, 236, 255), true);
         Label(panel, "选择职业", 16, 86, 120, 24, 15, Gold, true);
@@ -50,7 +50,7 @@ internal sealed class MapGmUI
         {
             int id = job;
             var button = ButtonAt(panel, MapSkillUI.JobName(job), 16 + index % 8 * 80, 114 + index / 8 * 32,
-                76, 29, () => ChooseJob(id), 11);
+                76, 29, () => status.text = request("job|" + id), 11);
             jobFills[job] = button.GetComponent<Image>();
             index++;
         }
@@ -81,21 +81,10 @@ internal sealed class MapGmUI
             pair.Value.color = pair.Key == stats.job ? Chosen : Blue;
     }
 
-    private void MaxLevel()
+    public void ShowResult(string message)
     {
-        stats.SetMaxLevel();
-        changed?.Invoke(false);
         Refresh();
-        status.text = "已一键满级：Lv." + stats.level + "，经验清零，HP/MP 已回满";
-    }
-
-    private void ChooseJob(int job)
-    {
-        if (!MapSkillBook.IsPlayerJob(job)) return;
-        stats.job = job;
-        changed?.Invoke(true);
-        Refresh();
-        status.text = "已切换职业：" + MapSkillUI.JobName(job) + "（" + job + "），按 K 分配技能点";
+        status.text = message;
     }
 
     private Button ButtonAt(Transform parent, string title, float x, float y, float w, float h,

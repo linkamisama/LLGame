@@ -94,16 +94,6 @@ public partial class GameClient : MonoBehaviour
         public const ushort C2S_ACCOUNT_LOGIN = 106;
         public const ushort S2C_ACCOUNT_LOGIN_RESP = 204;
 
-        // 钓鱼与背包：计时和抽鱼都由服务端裁决
-        public const ushort C2S_FISH_CAST = 109;
-        public const ushort S2C_FISH_CAST_RESP = 209;
-        public const ushort C2S_FISH_SETTLE = 110;
-        public const ushort S2C_FISH_RESULT = 210;
-        public const ushort C2S_BAG_QUERY = 111;
-        public const ushort S2C_BAG_DATA = 211;
-        public const ushort C2S_FISH_SELL = 112;
-        public const ushort S2C_FISH_SELL_RESP = 212;
-
         // 版本推送：登录成功时服务器主动下发，检测到发新版时再推一次
         public const ushort C2S_VERSION_QUERY = 113;
         public const ushort S2C_VERSION_INFO = 213;
@@ -266,9 +256,6 @@ public partial class GameClient : MonoBehaviour
         BuildPetMenu();
         Connect();
         if (!IsInternalBuild) StartCoroutine(CheckUpdateRoutine());
-        // 临时自测：LLGAME_AUTOTEST=1 时自动登录并打开图鉴，方便截图验证布局
-        if (System.Environment.GetEnvironmentVariable("LLGAME_AUTOTEST") == "1")
-            Invoke("DebugAutoLogin", 1.5f);
     }
 
     /// <summary>
@@ -296,11 +283,8 @@ public partial class GameClient : MonoBehaviour
         if (IsUpdatePanelOpen()) return;                 // 更新窗期间不给开菜单
         if (petMenu != null && petMenu.activeSelf) return;
 
-        // 聊天、钓鱼、图鉴开着时也允许弹菜单：先把它们收回桌宠态再弹。
         // 这几个界面都比菜单高，直接叠加会把菜单压在下面或撑错窗口尺寸。
         if (chatPanel != null && chatPanel.activeSelf) ShowPetAgain();
-        HideBestiaryPanel();
-        HideBackpackPanel();
         HideSettingsPanel();
         HideAboutPanel();
         if (menuOpenCoroutine != null) StopCoroutine(menuOpenCoroutine);
@@ -526,13 +510,9 @@ public partial class GameClient : MonoBehaviour
         SetRect(title.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f),
             new Vector2(12f, -30f), new Vector2(-12f, -6f), new Vector2(0.5f, 1f));
 
-        Button fishItem = CreateMenuItem(petMenu.transform, "FishingItem", "钓鱼…", 36f, 46f, OpenFishingPanel);
-        fishingMenuLabel = fishItem.GetComponentInChildren<Text>();
-        CreateMenuItem(petMenu.transform, "BestiaryItem", "鱼图鉴…", 86f, 46f, OpenBestiaryPanel);
-        CreateMenuItem(petMenu.transform, "BackpackItem", "鱼背包…", 136f, 46f, OpenBackpackPanel);
-        CreateMenuItem(petMenu.transform, "SettingsItem", "设置…", 186f, 46f, OpenSettingsPanel);
-        CreateMenuItem(petMenu.transform, "AboutItem", "关于…", 236f, 46f, OpenAboutPanel);
-        CreateMenuItem(petMenu.transform, "QuitItem", "退出", 286f, 36f, Application.Quit);
+        CreateMenuItem(petMenu.transform, "SettingsItem", "设置…", 36f, 46f, OpenSettingsPanel);
+        CreateMenuItem(petMenu.transform, "AboutItem", "关于…", 86f, 46f, OpenAboutPanel);
+        CreateMenuItem(petMenu.transform, "QuitItem", "退出", 136f, 36f, Application.Quit);
         AssignMenuFont(petMenu);
         petMenu.SetActive(false);
 
@@ -756,9 +736,6 @@ public partial class GameClient : MonoBehaviour
             updateNowButton.interactable = true;
 
         // 弹更新时把其它界面全收起来，玩家只能面对这一个按钮
-        StopFishing("强制更新弹窗");
-        HideBestiaryPanel();
-        HideBackpackPanel();
         CloseSettingsPanel();
         CloseAboutPanel();
         ClosePetMenu();
@@ -1494,18 +1471,6 @@ public partial class GameClient : MonoBehaviour
                 lastPongTime = Time.realtimeSinceStartup;
                 OnPong?.Invoke();
                 break;
-            case Cmd.S2C_FISH_CAST_RESP:
-                OnFishCastResp(body);
-                break;
-            case Cmd.S2C_FISH_RESULT:
-                OnFishResult(body);
-                break;
-            case Cmd.S2C_BAG_DATA:
-                OnBagData(body);
-                break;
-            case Cmd.S2C_FISH_SELL_RESP:
-                OnFishSellResp(body);
-                break;
             case Cmd.S2C_VERSION_INFO:
                 OnVersionInfo(body);
                 break;
@@ -1550,14 +1515,9 @@ public partial class GameClient : MonoBehaviour
             idleFrameTimer = 0f;
             SetWindowMode(true, false);
             OnEnterPetMode?.Invoke();
-            // 登录后拉一次背包与金币，钓鱼界面/图鉴打开时直接有数据
-            ResetFishingState();
-            Send(Cmd.C2S_BAG_QUERY);
             // 主动问一次版本：服务器登录时也会推，这里防丢包
             Send(Cmd.C2S_VERSION_QUERY);
             Append("[系统] 登录成功: " + name + "（双击桌宠打开聊天）");
-            if (System.Environment.GetEnvironmentVariable("LLGAME_AUTOTEST") == "1")
-                Invoke("DebugOpenBestiary", 4f);
         }
         else
         {
@@ -1573,9 +1533,6 @@ public partial class GameClient : MonoBehaviour
         ClosePetMenu();
         CloseSettingsPanel();
         CloseAboutPanel();
-        // 图鉴/背包比聊天窗口大：不收起来窗口会按面板尺寸撑开，聊天条被塞进大窗里错位
-        HideBestiaryPanel();
-        HideBackpackPanel();
         // 打开聊天即视为已读：清掉未读计数，右上角感叹号随之收起
         SetUnreadCount(0);
         StopPetFeedback();
@@ -1642,18 +1599,15 @@ public partial class GameClient : MonoBehaviour
         // 更新窗是模态的：只有「立即更新」可用，ESC / 回车 / 点背景一律不响应
         if (IsUpdatePanelOpen()) return;
 
-        // 菜单/设置/图鉴/背包开着时：ESC 或点面板外关闭；此时不响应回车打开聊天
         bool menuOn = petMenu != null && petMenu.activeSelf;
         bool settingsOn = settingsPanel != null && settingsPanel.activeSelf;
         bool aboutOn = aboutPanel != null && aboutPanel.activeSelf;
-        bool bestiaryOn = bestiaryPanel != null && bestiaryPanel.activeSelf;
-        bool backpackOn = backpackPanel != null && backpackPanel.activeSelf;
-        if (menuOn || settingsOn || aboutOn || bestiaryOn || backpackOn)
+        if (menuOn || settingsOn || aboutOn)
         {
             GameObject overlay = settingsOn ? settingsPanel
                 : (aboutOn ? aboutPanel
-                : (bestiaryOn ? bestiaryPanel : (backpackOn ? backpackPanel : petMenu)));
-            bool dialogOn = settingsOn || aboutOn || bestiaryOn || backpackOn;
+                : petMenu);
+            bool dialogOn = settingsOn || aboutOn;
             bool outside = false;
             // 刚弹出的这一小段时间内不放行「点外面关闭」：菜单项是鼠标抬起时才回调的，
             // 这一下点击会被误判成“点在外面”，面板会瞬间被关掉。
@@ -1663,15 +1617,12 @@ public partial class GameClient : MonoBehaviour
             {
                 RectTransform overlayRt = overlay.GetComponent<RectTransform>();
                 outside = overlayRt != null && !RectTransformUtility.RectangleContainsScreenPoint(overlayRt, Input.mousePosition);
-                // 设置/关于/图鉴/背包是宠物头顶的正常窗口：只有点到宠物身上才收起，别被误点一下关掉
                 if (dialogOn) outside = outside && Input.mousePosition.y <= PetWindowHeight + 6f;
             }
             if (Input.GetKeyDown(KeyCode.Escape) || outside)
             {
                 if (settingsOn) CloseSettingsPanel();
                 else if (aboutOn) CloseAboutPanel();
-                else if (bestiaryOn) CloseBestiaryPanel();
-                else if (backpackOn) CloseBackpackPanel();
                 else ClosePetMenu();
             }
             return;
@@ -1710,8 +1661,6 @@ public partial class GameClient : MonoBehaviour
     // 桌宠是上一档 270×300 的一半。聊天是贴在宠物头顶的小条，不另开大窗口。
     const float PetWindowWidth = 135f;
     const float PetWindowHeight = 150f;
-    // 钓鱼不再放大窗口：帧图和 idle 一样是 316×316，宠物格尺寸保持不变，
-    // 否则一抛竿宠物会突然变大三倍。所有动作统一按 idle 的格子显示。
     const float ChatWindowWidth = 260f;
     const float ChatStripHeight = 190f;
     // 未读感叹号：贴在宠物右上角内侧，尺寸取窗口的 1/5 左右，够醒目又不挡脸
@@ -1719,8 +1668,7 @@ public partial class GameClient : MonoBehaviour
     // 设置/关于这类「正常窗口」开在宠物头顶，尺寸固定，不跟着宠物小窗一起缩放
     const float PanelWindowWidth = 360f;
     const float PanelWindowHeight = 320f;
-    // 右键菜单：标题 + 钓鱼/鱼图鉴/鱼背包/设置/关于/退出 六项
-    const float PetMenuHeight = 336f;
+    const float PetMenuHeight = 186f;
 
     /// <summary>桌宠小窗，或在宠物头顶展开聊天条。编辑器里只改布局，不改系统窗口。</summary>
     private void SetWindowMode(bool petOnly, bool keepBottom)
@@ -1728,47 +1676,16 @@ public partial class GameClient : MonoBehaviour
         LayoutPetChrome(petOnly);
         bool settingsOn = settingsPanel != null && settingsPanel.activeSelf;
         bool aboutOn = aboutPanel != null && aboutPanel.activeSelf;
-        bool bestiaryOn = bestiaryPanel != null && bestiaryPanel.activeSelf;
-        bool backpackOn = backpackPanel != null && backpackPanel.activeSelf;
         bool updateOn = updatePanel != null && updatePanel.activeSelf;
-        bool dialogOn = settingsOn || aboutOn || bestiaryOn || backpackOn || updateOn;
+        bool dialogOn = settingsOn || aboutOn || updateOn;
         bool chatOn = chatPanel != null && chatPanel.activeSelf;
         bool menuOn = (petMenu != null && petMenu.activeSelf) || dialogOn;
         float stage = StageSize;
 #if !UNITY_EDITOR && UNITY_STANDALONE_WIN
         // 每个界面占「宠物头顶」那一条的高度各不一样：
-        // 设置/关于 320、图鉴/背包 560、右键菜单 336、聊天条 190。
         float strip;
         float width;
-        if (fishingActive)
-        {
-            // 钓鱼和 idle 共用同一个宠物格，不放大；浮层打开时按浮层本身撑开。
-            // 这里必须走 CurrentDialog*，不能一律用菜单尺寸：图鉴/背包是 480×560，
-            // 塞进 260 宽的窗口只会露出一条，看起来就像面板被放大又错位了。
-            if (dialogOn)
-            {
-                strip = CurrentDialogStripHeight();
-                width = CurrentDialogWidth();
-            }
-            else if (chatOn)
-            {
-                // 钓鱼中双击宠物：聊天条要照常展开，否则 260×190 的聊天 UI
-                // 被塞进 135×150 的宠物小窗，整块界面就挤炸了。
-                strip = ChatStripHeight;
-                width = ChatWindowWidth;
-            }
-            else if (menuOn)
-            {
-                strip = PetMenuHeight;
-                width = ChatWindowWidth;
-            }
-            else
-            {
-                strip = 0f;
-                width = PetWindowWidth;
-            }
-        }
-        else if (dialogOn)
+        if (dialogOn)
         {
             strip = CurrentDialogStripHeight();
             width = CurrentDialogWidth();
@@ -1806,7 +1723,6 @@ public partial class GameClient : MonoBehaviour
 #endif
     }
 
-    /// <summary>宠物区域高度：钓鱼和 idle 一样，不再放大。</summary>
     private float StageSize
     {
         get { return PetWindowHeight; }
@@ -1816,16 +1732,12 @@ public partial class GameClient : MonoBehaviour
     private float CurrentDialogStripHeight()
     {
         if (updatePanel != null && updatePanel.activeSelf) return UpdatePanelHeight;
-        if (bestiaryPanel != null && bestiaryPanel.activeSelf) return BestiaryPanelHeight;
-        if (backpackPanel != null && backpackPanel.activeSelf) return BackpackPanelHeight;
         return PanelWindowHeight;   // 设置 / 关于
     }
 
     private float CurrentDialogWidth()
     {
         if (updatePanel != null && updatePanel.activeSelf) return UpdatePanelWidth;
-        if (bestiaryPanel != null && bestiaryPanel.activeSelf) return BestiaryPanelWidth;
-        if (backpackPanel != null && backpackPanel.activeSelf) return BackpackPanelWidth;
         return PanelWindowWidth;    // 设置 / 关于
     }
 
@@ -2012,7 +1924,7 @@ public partial class GameClient : MonoBehaviour
         }
 
         // 本机有按键时切到打字循环，停手一小会儿后回到待机
-        if (petPanel != null && petPanel.activeSelf && petImage != null && !fishingActive)
+        if (petPanel != null && petPanel.activeSelf && petImage != null)
         {
             int keys = KeyboardTypingWatch.ConsumeKeyDowns();
             if (keys > 0 && typingFrames != null && typingFrames.Length > 0)

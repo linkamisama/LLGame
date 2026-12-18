@@ -48,6 +48,13 @@ void MapNetwork::leave(Id id) {
     p.state.clear();
 }
 
+bool MapNetwork::near_point(Id id, int map, int x, int y, int radius) const {
+    auto it = peers.find(id);
+    if (it == peers.end() || it->second.map != map) return false;
+    const double dx = it->second.x - x, dy = it->second.y - y;
+    return dx * dx + dy * dy <= radius * radius;
+}
+
 void MapNetwork::disconnect(Id id) {
     leave(id);
     peers.erase(id);

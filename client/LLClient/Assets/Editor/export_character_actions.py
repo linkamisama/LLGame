@@ -18,6 +18,7 @@
 }
 """
 import argparse
+import posixpath
 import json
 import os
 import sys
@@ -272,7 +273,14 @@ def resolve_attachments(folder, item_id, raw):
     path = root / f"{item_id:08d}.wzjson"
     if not path.exists():
         return {}
-    props = {p: v for p, _, v in WzJson(path).nodes()}
+    wz = WzJson(path)
+    props = {p: v for p, _, v in wz.nodes()}
+    # WZ UOL 相对于当前节点的父目录。同一武器图块在不同动作的握点和层级可能不同。
+    links = {}
+    for kind, _, index, _, _, _, path_id, _ in wz.records:
+        if kind == 12 and 0 <= index < len(wz.secondary) and 0 <= path_id < len(wz.node_names):
+            name = wz.node_names[path_id]
+            links[name] = posixpath.normpath(posixpath.join(posixpath.dirname(name), wz.secondary[index]))
     maps = defaultdict(dict)
     for key, value in props.items():
         if "/map/" in key and isinstance(value, tuple):
@@ -285,7 +293,13 @@ def resolve_attachments(folder, item_id, raw):
     vectors = base.vector_book(folder, item_id)
     layers = {}
     for name, frame in raw.items():
-        source = name if name in maps else donors.get((frame, name.split("/")[-1]), name)
+        source = name
+        seen = set()
+        while source in links and source not in seen:
+            seen.add(source)
+            source = links[source]
+        if source not in maps:
+            source = donors.get((frame, name.split("/")[-1]), name)
         for anchor, value in maps.get(source, {}).items():
             vectors[name + "/map/" + anchor] = value
         layer = props.get(name + "/z") or props.get(source + "/z")
@@ -350,77 +364,12 @@ def main():
         }
 
     out_items = {}
+    # 预载和按需加载使用同一份真实帧。填充站立帧会误导技能动作选择和双手武器检测。
+    from export_all_items import build_item
     for item_id, folder in items.items():
-        id8 = f"{item_id:08d}"
-        asset = (
-            base.ASSET_ROOT / f"{id8}.asset"
-            if folder == "Body"
-            else base.ASSET_ROOT / folder / f"{id8}.asset"
-        )
-        if not asset.is_file():
-            continue
-
-        from export_all_items import wearable_frames
-        raw = wearable_frames(asset)
-        layers = resolve_attachments(folder, item_id, raw)
-        default_pieces = {}
-        if folder == "Face":
-            vals = raw.get("default/face")
-            if vals:
-                p = make_piece(folder, item_id, "default/face", vals)
-                if p:
-                    default_pieces["face"] = p
-        if folder == "Hair":
-            vals = raw.get("default/hair")
-            if vals:
-                p = make_piece(folder, item_id, "default/hair", vals)
-                if p:
-                    default_pieces["hair"] = p
-
-        # 收集这个 item 所有动作/帧的部件
-        by_action = defaultdict(lambda: defaultdict(dict))
-        for name, vals in raw.items():
-            parsed = split_action_frame(name)
-            if not parsed:
-                continue
-            action, frame, role = parsed
-            if role not in ROLES[folder]:
-                continue
-            piece = make_piece(folder, item_id, name, vals)
-            if piece:
-                if name in layers:
-                    piece["layer"] = layers[name]
-                by_action[action][frame][role] = piece
-
-        item_actions = {}
-        for action, meta in action_meta.items():
-            keys = meta["keys"]
-            existing = by_action.get(action, {})
-            existing_keys = sorted(existing.keys(), key=sort_frame_key)
-            frames = []
-            for key in keys:
-                pieces = existing.get(key)
-                if not pieces and existing_keys:
-                    # 该帧没有这个部位：先用同一动作里最近的前一帧，再找后一帧。
-                    prev = None
-                    nxt = None
-                    target = sort_frame_key(key)
-                    for ek in existing_keys:
-                        if sort_frame_key(ek) <= target:
-                            prev = ek
-                        elif nxt is None:
-                            nxt = ek
-                    pieces = existing.get(prev) or existing.get(nxt)
-                if not pieces:
-                    pieces = default_pieces
-                if not pieces and action != "stand1" and "stand1" in by_action:
-                    pieces = by_action["stand1"].get("0", {})
-                frames.append(list(pieces.values()) if pieces else [])
-            if any(frames):
-                item_actions[action] = frames
-
-        if item_actions:
-            out_items[str(item_id)] = {"folder": folder, "actions": item_actions}
+        item = build_item(folder, item_id)
+        if item:
+            out_items[str(item_id)] = item
 
     data = {
         "source": "LLGame Extracted/Assets/WzAssets/SpriteSheet/CN/Character",

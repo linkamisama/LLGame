@@ -13,6 +13,8 @@ public static class MapSkillBook
     public class Rank
     {
         public int level, mpCon, damage, fixedDamage, restore, magic;
+        public string rankAction;
+        public bool IsBurster => rankAction == "burster1" || rankAction == "burster2";
         public int cooltimeMs, mobCount, attackCount, speed, jump, time;
         public int[] box;
     }
@@ -42,6 +44,7 @@ public static class MapSkillBook
             if (r == null) return this;
             var copy = (Entry)MemberwiseClone();
             copy.level = r.level;
+            copy.rankAction = r.rankAction;
             copy.mpCon = r.mpCon;
             copy.damage = r.damage;
             copy.fixedDamage = r.fixedDamage;

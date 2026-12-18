@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "packet.h"
+#include "database.h"
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -269,7 +270,17 @@ void TcpServer::handle_read(Session& session) {
             }
             continue;  // 丢弃超限包，连接仍可用
         }
-        dispatcher_.dispatch(session, cmd, body);
+        try {
+            dispatcher_.dispatch(session, cmd, body);
+        } catch (const DatabaseError& e) {
+            log("database", e.what());
+            auto reply = static_cast<std::uint16_t>(cmd + 100);
+            if (cmd == C2S_REGISTER) reply = S2C_REGISTER_RESP;
+            if (cmd == C2S_ACCOUNT_LOGIN) reply = S2C_ACCOUNT_LOGIN_RESP;
+            const std::string id = (cmd == C2S_GM_ACTION || cmd == C2S_SALON)
+                ? std::to_string(session.account_uid()) + "|" : "";
+            send_to(session.id(), reply, "ERR|" + id + "storage_error");
+        }
     }
 }
 

@@ -10,7 +10,14 @@ DEST="/opt/LLGame"
 echo "==> [1/5] 安装编译依赖"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
-apt-get install -y build-essential cmake git
+apt-get install -y build-essential cmake git libpq-dev
+mkdir -p "$DEST"
+if [[ -e "$DEST/accounts.txt" || -e "$DEST/profiles.txt" ]]; then
+    echo "Existing game data: use DatabaseStep Check/Cutover instead of Bootstrap" >&2
+    exit 1
+fi
+bash "$SRC/database/install.sh"
+runuser -u postgres -- psql -X -v ON_ERROR_STOP=1 -1 -d llgame < "$SRC/database/schema.sql"
 
 echo "==> [2/5] 同步代码到 $DEST"
 SRC_REAL="$(cd "$SRC" && pwd)"
@@ -31,12 +38,14 @@ echo "==> [4/5] 注册 systemd 服务"
 cat > /etc/systemd/system/llgame.service <<EOF
 [Unit]
 Description=LLGame TCP Server
-After=network-online.target
-Wants=network-online.target
+After=network-online.target postgresql.service
+Wants=network-online.target postgresql.service
 
 [Service]
 Type=simple
-User=root
+User=llgame
+Group=llgame
+NoNewPrivileges=yes
 WorkingDirectory=$DEST
 ExecStart=$DEST/build/game_server $PORT
 Restart=always
@@ -57,5 +66,4 @@ echo
 echo "部署完成。请在腾讯云控制台 防火墙 放行 TCP $PORT"
 echo "Unity 客户端填写: 公网IP + 端口 $PORT"
 echo "验证: 两个 Unity 客户端填公网IP + 端口 $PORT (见 client/README.md)"
-echo "账号数据存于 $DEST/accounts.txt (服务以 root 运行, 目录可写)"
-echo "注意: 更新代码时勿删除 accounts.txt, 否则账号丢失"
+echo "Storage: PostgreSQL llgame"

@@ -27,7 +27,7 @@ internal sealed class MapSkillUI
     private RectTransform dragGhost;
     private RawImage dragIcon;
     private int hoverSlot = -1;
-    private int page;
+
     private int displayedLevel;
     private int filter;
     private MapleCharacterAnimator preview;
@@ -61,19 +61,31 @@ internal sealed class MapSkillUI
             var tile = Box(bar, "Slot", 90 + 44*i, 4, 42, 44, SlotColor);
             slots[i] = tile;
             slotFills[i] = tile.GetComponent<Image>();
-            Click(tile.GetComponent<Image>(), () => skills.TryCast(skills.Bar[slot]));
+            Click(tile.GetComponent<Image>(), () => skills.UseSlot(slot));
             icons[i] = Icon(tile, 5, 4, 0);
             shade[i] = Icon(tile, 5, 4, 0);
+            badges[i] = Label(tile,"",23,27,18,16,11,Gold);
+            badges[i].gameObject.AddComponent<Outline>();
             seconds[i] = Label(tile, "", 1, 3, 40, 32, 14, Color.white);
             Label(tile, (i + 1).ToString(), 0, 28, 14, 16, 12, Gold).gameObject.AddComponent<Outline>();
         }
 
-        window = Rect(hud, "Skills", 0, 0, 572, 405);
+        texture = Resources.Load<Texture2D>("MSC/UI/SkillWindow");
+        var sheet = JsonUtility.FromJson<Sheet>(Resources.Load<TextAsset>("MSC/UI/SkillWindowData").text);
+        foreach (var r in sheet.regions) atlas[r.key]=r;
+        foreach (var tip in sheet.tips) hints[tip.id]=tip.levels;
+        foreach (var title in sheet.titles) bookNames[title.id]=title.title;
+        dragons=sheet.dragons;
+        window = Rect(hud, "Skills", 0, 0, 175, 289);
         window.anchorMin = window.anchorMax = window.pivot = Vector2.one * 0.5f;
         window.anchoredPosition = Vector2.zero;
-        book = Art(window, "SkillBook", 0, 0, 175, 289).rectTransform;
-        book.localScale = Vector3.one * 1.4f;
-        detail = Box(window, "Description", 251, 0, 321, 405, Ink);
+        book = Box(window,"SkillBook",0,0,175,289,Color.clear);
+        Listen(book,EventTriggerType.Scroll,Wheel);
+        detail = Box(window, "Description", 175, 0, 321, 405, Ink);
+        macro = Box(window,"Macro",175,0,207,289,Color.clear);
+        Listen(macro,EventTriggerType.Scroll,ComboWheel);
+        tooltip = Box(window,"SkillHint",178,0,240,220,new Color32(23,35,51,247));
+        tooltip.GetComponent<Image>().raycastTarget=false;
         dragGhost = Box(canvas, "SkillDragGhost", 0, 0, 44, 44, new Color(0.08f, 0.18f, 0.28f, 0.92f));
         dragGhost.anchorMin = dragGhost.anchorMax = dragGhost.pivot = Vector2.one * 0.5f;
         dragGhost.GetComponent<Image>().raycastTarget = false;
@@ -89,6 +101,7 @@ internal sealed class MapSkillUI
         {
             var skill = skills.Bar[i];
             int id = skill?.id ?? 0;
+            badges[i].text = skills.Binding(i)>0 ? "M"+skills.Binding(i) : "";
             if (ids[i] != id) { fx.SetIcon(icons[i], id); ids[i] = id; }
             float left = skills.Cooldown(skill);
             shade[i].enabled = left > 0;
@@ -99,12 +112,17 @@ internal sealed class MapSkillUI
             }
             seconds[i].text = left > 0 ? Mathf.CeilToInt(left).ToString() : "";
         }
-        if (window.gameObject.activeSelf && displayedLevel != skills.Level)
+        if (!window.gameObject.activeSelf) return;
+        if (Extended) AnimateDragon();
+        skills.EditingName = nameInput!=null && nameInput.isFocused && macro.gameObject.activeSelf;
+        Fit();
+        if (displayedLevel != skills.Level)
         {
             if (selected != null) Select(selected);
+            else if (list.Count>0) DrawBook();
             else Browse(-1);
         }
-        if (window.gameObject.activeSelf && cast != null)
+        if (detail.gameObject.activeSelf && cast != null)
             cast.interactable = skills.CanUse(selected) && !skills.Casting && skills.Cooldown(selected) <= 0;
     }
 
@@ -126,6 +144,7 @@ internal sealed class MapSkillUI
     public void Close()
     {
         CancelDrag();
+        HideSides();
         window.gameObject.SetActive(false);
         if (previewFx != null) previewFx.Stop();
     }
@@ -133,9 +152,9 @@ internal sealed class MapSkillUI
     internal static string JobName(int id)
     {
         if (id == 0 || id == 1000 || id == 2000 || id == 2001) return "未转职";
-        if (id >= 2100) return (id >= 2200 ? "龙神" : "战神") + " " + id;
+        if (id >= 2100) return (id >= 2200 ? "龙神" : "战神") + (id%100==0 ? "" : " " + id);
         if (id >= 1100 && id <= 1511)
-            return new[] { "魂骑士", "炎术士", "风灵使者", "夜行者", "奇袭者" }[id / 100 - 11] + " " + id;
+            return new[] { "魂骑士", "炎术士", "风灵使者", "夜行者", "奇袭者" }[id / 100 - 11] + (id%100==0 ? "" : " " + id);
         return JobCatalog.JobName(id);
     }
     private static string Name(Entry s) => string.IsNullOrEmpty(s.name) ? "技能 " + s.id : s.name;
@@ -144,13 +163,29 @@ internal sealed class MapSkillUI
 
     private void Browse(int job)
     {
+        if (job < 0)
+        {
+            HideSides();
+            group=firstGroup=0;
+            lastCombo=-1;
+            jobs.Clear();
+            for(int j=skills.Job;MapSkillBook.IsPlayerJob(j);j=MapSkillBook.ParentJob(j))jobs.Insert(0,j);
+            job=skills.Job;
+        }
         filter = job;
+        firstRow=0;
+        selected=null;
+        if(previewFx!=null) previewFx.Stop();
+        detail.gameObject.SetActive(false);
         list.Clear();
         foreach (var entry in skills.Available)
-            if (job < 0 || entry.job == job) list.Add(entry);
+            if (entry.job == job) list.Add(entry);
         if (list.Count == 0)
         {
             selected = null;
+            detail.gameObject.SetActive(true);
+            detail.anchoredPosition=Vector2.zero;
+            window.sizeDelta=new Vector2(321,405);
             Clear(book);
             Clear(detail);
             displayedLevel = skills.Level;
@@ -167,9 +202,7 @@ internal sealed class MapSkillUI
             ButtonAt(detail, "关闭", 115, 346, 90, 31, Close);
             return;
         }
-        var first = list.Find(s => s.Active && (skills.CanUse(s) || skills.UpgradeBlock(s) == null)) ?? list[0];
-        page = list.IndexOf(first) / 4;
-        Select(first);
+        DrawBook();
     }
 
     private void ConfirmJob(int job)
@@ -181,40 +214,14 @@ internal sealed class MapSkillUI
         ButtonAt(detail, "确定转职", 173, 219, 100, 35, () => promote(job));
     }
 
-    private void Turn(int direction)
-    {
-        page = (page + direction + Pages) % Pages;
-        Select(list[page * 4]);
-    }
-
-    private int Pages => (list.Count + 3) / 4;
-
     private void Select(Entry skill)
     {
+        if (macro.gameObject.activeSelf) return;
+        if (previewFx != null) previewFx.Stop();
         selected = skill;
-        displayedLevel = skills.Level;
-        Clear(book);
+        detail.gameObject.SetActive(true);
         Clear(detail);
-        ButtonAt(book, filter < 0 ? "全部技能" : "查看全部", 4, 24, 70, 17, () => Browse(-1), 10);
-        int next = filter < 0 ? skills.Job : MapSkillBook.ParentJob(filter);
-        if (next < 0) next = skills.Job;
-        ButtonAt(book, JobName(next) + " ›", 76, 24, 96, 17, () => Browse(next), 10);
-        ButtonAt(book, "×", 151, 3, 19, 16, Close, 12);
-        Label(book, JobName(skill.job), 47, 58, 116, 24, 12, Color.white);
-        for (int i = 0; i < 4 && page * 4 + i < list.Count; i++)
-        {
-            Entry s = list[page * 4 + i];
-            var row = Box(book, "Skill", 5, 93 + 41*i, 164, 39, s == skill ? new Color32(190, 228, 251, 255) : Paper);
-            Click(row.GetComponent<Image>(), () => Select(s));
-            if (s.Active && skills.CanUse(s)) DragSource(row, s);
-            Icon(row, 3, 3, s.id);
-            Label(row, Name(s), 39, 2, 124, 17, 11, Ink, true);
-            Label(row, Kind(s) + "    Lv." + skills.RankOf(s.id) + "/" + s.level, 39, 19, 124, 17, 10, Blue, true);
-        }
-        Label(book, skills.Remaining.ToString(), 61, 264, 52, 16, 11, Ink);
-        ButtonAt(book, "<", 116, 265, 15, 16, () => Turn(-1), 11);
-        Label(book, (page + 1) + "/" + Pages, 131, 265, 24, 16, 9, Ink);
-        ButtonAt(book, ">", 155, 265, 15, 16, () => Turn(1), 11);
+        DrawBook();
         Describe();
     }
 
@@ -229,7 +236,7 @@ internal sealed class MapSkillUI
         string reason = skills.UpgradeBlock(entry);
         ButtonAt(detail, "加点 +1", 242, 6, 70, 25, () =>
         {
-            if (skills.Upgrade(entry)) Select(entry);
+            Raise(entry);
         }, 13).interactable = reason == null;
         var info = SkillCatalog.Instance.Get(s.id);
         string desc = (info?.desc ?? "").Replace("\\n", "\n").Replace("#c", "").Replace("#", "");
@@ -264,7 +271,7 @@ internal sealed class MapSkillUI
         ButtonAt(detail, "试放", 8, 293, 88, 31, Preview).interactable = s.CanPreview;
         cast = ButtonAt(detail, canUse ? "施放" : "不可施放", 102, 293, 90, 31, () => skills.TryCast(s));
         cast.interactable = canUse;
-        ButtonAt(detail, "关闭", 226, 293, 87, 31, Close);
+        ButtonAt(detail, "收起", 226, 293, 87, 31, () => { HideSides(); DrawBook(); });
         string hint = reason ?? (canUse ? "拖动技能或点击数字绑定" : "点击加点学习技能");
         binding = Label(detail, "剩余 SP " + skills.Remaining + "    " + hint, 8, 326, 305, 29, 13, Color.white);
         for (int i = 0; i < 6; i++)
@@ -304,6 +311,475 @@ internal sealed class MapSkillUI
         preview.Play("stand1");
     }
 
+    [Serializable] private class Region { public string key; public int x,y,w,h; }
+    [Serializable] private class Tip { public int id; public string[] levels; }
+    [Serializable] private class Title { public int id; public string title; }
+    [Serializable] private class DragonFrame { public int job,x,y,ms; public string key; }
+    [Serializable] private class Sheet
+    {
+        public Region[] regions;
+        public Tip[] tips;
+        public Title[] titles;
+        public DragonFrame[] dragons;
+    }
+    private readonly Dictionary<int,string> bookNames = new Dictionary<int,string>();
+    private readonly List<DragonFrame> frames = new List<DragonFrame>();
+    private DragonFrame[] dragons;
+    private RawImage dragon;
+    private float nextFrame, dragonScale, dragonX, dragonY;
+    private int dragonIndex;
+    private string BookName => bookNames.TryGetValue(filter,out var name) ? name : JobName(filter);
+
+    private void DrawDragon()
+    {
+        frames.Clear();
+        float left=0,right=0,top=0,bottom=0;
+        foreach(var frame in dragons)
+        {
+            if(frame.job!=filter)continue;
+            Region r=atlas[frame.key];
+            if(frames.Count==0) { left=-frame.x; top=-frame.y; right=r.w-frame.x; bottom=r.h-frame.y; }
+            left=Mathf.Min(left,-frame.x);
+            top=Mathf.Min(top,-frame.y);
+            right=Mathf.Max(right,r.w-frame.x);
+            bottom=Mathf.Max(bottom,r.h-frame.y);
+            frames.Add(frame);
+        }
+        if(frames.Count==0)return;
+        dragonScale=Mathf.Min(1f,206f/(right-left),121f/(bottom-top));
+        dragonX=142f-(left+right)*0.5f*dragonScale;
+        dragonY=102f-(top+bottom)*0.5f*dragonScale;
+        dragon=SpriteAt(book,frames[0].key,0,0);
+        dragonIndex=0;
+        nextFrame=0;
+        AnimateDragon();
+    }
+
+    private void AnimateDragon()
+    {
+        if(dragon==null || frames.Count==0 || Time.unscaledTime<nextFrame)return;
+        var f=frames[dragonIndex];
+        var r=atlas[f.key];
+        SetPicture(dragon,f.key);
+        dragon.rectTransform.sizeDelta=new Vector2(r.w,r.h)*dragonScale;
+        dragon.rectTransform.anchoredPosition=new Vector2(dragonX-f.x*dragonScale,f.y*dragonScale-dragonY);
+        nextFrame=Time.unscaledTime+f.ms*0.001f;
+        dragonIndex=(dragonIndex+1)%frames.Count;
+    }
+
+    private void DragonHint()
+    {
+        var bubble=Box(book,"DragonHint",57,40,174,36,new Color32(255,255,245,243));
+        var next=list.Find(s=>skills.UpgradeBlock(s)==null);
+        string hint=next!=null ? "可以学习 "+Name(next)+"，试试看吧！" : "现在是"+BookName+"，还剩 "+skills.Remaining+" 点技能点。";
+        Label(bubble,hint,4,1,166,34,11,Ink);
+        Click(bubble.GetComponent<Image>(),()=>UnityEngine.Object.Destroy(bubble.gameObject));
+        UnityEngine.Object.Destroy(bubble.gameObject,3f);
+    }
+    private readonly Dictionary<string,Region> atlas = new Dictionary<string,Region>();
+    private readonly Dictionary<int,string[]> hints = new Dictionary<int,string[]>();
+    private readonly Texture2D texture;
+    private readonly RectTransform macro, tooltip;
+    private readonly List<int> jobs = new List<int>();
+    private readonly RectTransform[] sockets = new RectTransform[15];
+    private readonly Text[] badges = new Text[6];
+    private int firstRow, group, firstGroup, comboDrag = -1;
+    private InputField nameInput;
+    private int lastCombo=-1;
+    private float lastComboTime;
+    private bool Extended => skills.Job >= 2200 && skills.Job <= 2218;
+    private int Width => Extended ? 285 : 175;
+    private int Height => Extended ? 306 : 289;
+    private int Columns => Extended ? 2 : 1;
+    private int MaxScroll => Mathf.Max(0, (list.Count - 4 + Columns - 1) / Columns);
+    private float Scale => Mathf.Clamp(1f / canvas.GetComponent<Canvas>().scaleFactor, 1f, 1.6f);
+    private bool SideOpen => detail.gameObject.activeSelf || macro.gameObject.activeSelf;
+
+    private void Fit()
+    {
+        if(list.Count==0)
+        {
+            window.localScale=Vector3.one*Mathf.Min(Scale,canvas.rect.height/405f,canvas.rect.width/321f);
+            window.anchoredPosition=Vector2.zero;
+            return;
+        }
+        float scale = Scale;
+        float side = detail.gameObject.activeSelf ? 321 : macro.gameObject.activeSelf ? (Extended ? 180 : 207) : 0;
+        float height = detail.gameObject.activeSelf ? 405 : Height;
+        scale = Mathf.Min(scale, canvas.rect.width / (Width + side), canvas.rect.height / height);
+        window.localScale = Vector3.one * scale;
+        Vector2 pos = window.anchoredPosition;
+        float x = canvas.rect.width * 0.5f - Width * scale * 0.5f;
+        float y = canvas.rect.height * 0.5f - Height * scale * 0.5f;
+        window.anchoredPosition = new Vector2(Mathf.Clamp(pos.x, -x, x-side*scale),
+            Mathf.Clamp(pos.y, -y+(height-Height)*scale, y));
+    }
+
+    private RawImage SpriteAt(Transform parent, string key, float x, float y, float w=0, float h=0)
+    {
+        Region r = atlas[key];
+        var image = Rect(parent, key, x, y, w > 0 ? w : r.w, h > 0 ? h : r.h).gameObject.AddComponent<RawImage>();
+        image.raycastTarget = false;
+        SetPicture(image, key);
+        return image;
+    }
+
+    private void SetPicture(RawImage image, string key)
+    {
+        Region r = atlas[key];
+        image.texture = texture;
+        image.uvRect = new UnityEngine.Rect((float)r.x/texture.width, (float)r.y/texture.height, (float)r.w/texture.width, (float)r.h/texture.height);
+    }
+
+    private static void Listen(RectTransform node, EventTriggerType type, Action<PointerEventData> fn)
+    {
+        var trigger = node.GetComponent<EventTrigger>() ?? node.gameObject.AddComponent<EventTrigger>();
+        AddTrigger(trigger, type, fn);
+    }
+
+    private void SmallButton(Transform parent, string key, int x, int y, Action action, bool enabled=true)
+    {
+        bool arrow = key=="Prev" || key=="Next";
+        var image = SpriteAt(parent,key+(enabled?"0":arrow?"2":"3"),x,y);
+        image.raycastTarget = true;
+        var rt = image.rectTransform;
+        Listen(rt,EventTriggerType.Scroll,parent==macro?(Action<PointerEventData>)ComboWheel:Wheel);
+        if (!enabled) return;
+        Click(image,action).transition = Selectable.Transition.None;
+        Listen(rt,EventTriggerType.PointerEnter,_=>SetPicture(image,key+"1"));
+        Listen(rt,EventTriggerType.PointerExit,_=>SetPicture(image,key+"0"));
+        Listen(rt,EventTriggerType.PointerDown,_=>SetPicture(image,key+(arrow?"1":"2")));
+        Listen(rt,EventTriggerType.PointerUp,_=>SetPicture(image,key+"0"));
+    }
+
+    private void ScrollBar(RectTransform panel,int x,int y,int h,int value,int max,Action<int> change)
+    {
+        var track = SpriteAt(panel,"Scroll0",x,y,15,h);
+        track.raycastTarget = true;
+        int travel = h - 51;
+        var thumb = SpriteAt(panel,"Scroll1",x,y+13+(max>0?value*travel/max:0));
+        thumb.enabled = max > 0;
+        int pending=value;
+        void Move(PointerEventData e)
+        {
+            if(max==0 || !RectTransformUtility.ScreenPointToLocalPointInRectangle(track.rectTransform,e.position,e.pressEventCamera,out var p))return;
+            pending=Mathf.Clamp(Mathf.RoundToInt((-p.y-25)*max/travel),0,max);
+            thumb.rectTransform.anchoredPosition=new Vector2(x,-y-13-pending*travel/max);
+        }
+        Listen(track.rectTransform,EventTriggerType.PointerDown,Move);
+        Listen(track.rectTransform,EventTriggerType.Drag,Move);
+        Listen(track.rectTransform,EventTriggerType.PointerUp,e=>{Move(e);if(pending!=value)change(pending);});
+        Listen(track.rectTransform,EventTriggerType.Scroll,panel==macro?(Action<PointerEventData>)ComboWheel:Wheel);
+        SmallButton(panel,"Prev",x,y,()=>change(value-1),value>0);
+        SmallButton(panel,"Next",x,y+h-13,()=>change(value+1),value<max);
+    }
+
+    private void Scroll(int offset)
+    {
+        int next = Mathf.Clamp(offset,0,MaxScroll);
+        if (firstRow==next) return;
+        firstRow=next;
+        DrawBook();
+    }
+
+    private void DrawBook()
+    {
+        tooltip.gameObject.SetActive(false);
+        displayedLevel = skills.Level;
+        Clear(book);
+        string prefix = Extended ? "Ex" : "";
+        window.sizeDelta = book.sizeDelta = new Vector2(Width,Height);
+        detail.anchoredPosition = macro.anchoredPosition = new Vector2(Width,0);
+        if (Extended)
+        {
+            SpriteAt(book,"ExBg0",0,0);
+            SpriteAt(book,"ExBg1",6,20);
+            DrawDragon();
+            SmallButton(book,"Talk",12,28,DragonHint);
+            Label(book,BookName,69,25,148,17,12,Ink);
+        }
+        else
+        {
+            Art(book,"SkillBook",0,0,175,289).raycastTarget=false;
+            int icon = atlas.ContainsKey("Job"+filter) ? filter : jobs[0];
+            if (atlas.ContainsKey("Job"+icon)) SpriteAt(book,"Job"+icon,12,55,26,30);
+            Label(book,BookName,49,65,110,14,12,Color.white,true);
+        }
+        SmallButton(book,"Close",Width-20,6,Close);
+        var handle = Box(book,"DragBar",0,0,Width-22,21,Color.clear);
+        Listen(handle,EventTriggerType.Drag,e=>{
+            window.anchoredPosition+=e.delta/canvas.GetComponent<Canvas>().scaleFactor;
+            Fit();
+        });
+        int count=Extended?11:5, width=Extended?25:34, edge=Extended?3:4;
+        for(int i=0;i<count;i++)
+        {
+            int id=i>0 && i<=jobs.Count ? jobs[i-1] : -1;
+            string key=prefix+(id==filter?"Select":"Normal");
+            var tab=Box(book,"Tab"+i,(Extended?6:3)+i*width,Extended?199:23,width,19,Color.clear);
+            SpriteAt(tab,key+"L",0,0);
+            SpriteAt(tab,key+"C",edge,0,width-edge*2,19);
+            SpriteAt(tab,key+"R",width-edge,0);
+            Region number=atlas[key+i];
+            var label=SpriteAt(tab,key+i,(width-number.w)/2,(19-number.h)/2);
+            if(id<0) label.color=new Color(1,1,1,0.35f);
+            else Click(tab.GetComponent<Image>(),()=>Browse(id));
+        }
+        int left=Extended?11:7, top=Extended?220:99, wide=Extended?123:141;
+        for (int i=0;i<4;i++)
+        {
+            int index=firstRow*Columns+i;
+            int x=left+(i%Columns)*125, y=top+i/Columns*40;
+            if (i+Columns<4) SpriteAt(book,prefix+"Line0",x,y+37);
+            if (index>=list.Count) continue;
+            Entry s=list[index];
+            int rank=skills.RankOf(s.id);
+            var bg=SpriteAt(book,prefix+"Row"+(selected==s?"1":"0"),x,y);
+            var row=bg.rectTransform;
+            bg.raycastTarget=true;
+            Listen(row,EventTriggerType.PointerClick,e=>{
+                if(e.button==PointerEventData.InputButton.Right) Select(s);
+                else if(e.clickCount==2 && skills.CanUse(s)) skills.TryCast(s);
+                else SetPicture(bg,prefix+"Row1");
+            });
+            if (skills.CanUse(s)) DragSource(row,s);
+            var pic=Icon(row,2,2,s.id);
+            string state=rank==0?"iconDisabled":"icon";
+            fx.SetIcon(pic,s.id,state);
+            Listen(row,EventTriggerType.PointerEnter,_=>{
+                fx.SetIcon(pic,s.id,"iconMouseOver");
+                if(dragging==null && !SideOpen)ShowTip(s);
+            });
+            Listen(row,EventTriggerType.PointerExit,_=>{
+                if(selected!=s)SetPicture(bg,prefix+"Row0");
+                fx.SetIcon(pic,s.id,state);
+                tooltip.gameObject.SetActive(false);
+            });
+            Listen(row,EventTriggerType.Scroll,Wheel);
+            Label(row,Name(s),40,2,wide-42,14,12,Color.black,true);
+            Label(row,rank.ToString(),40,20,60,14,12,Color.black,true);
+            SmallButton(row,"Up",Extended?108:124,20,()=>Raise(s),skills.UpgradeBlock(s)==null);
+        }
+        ScrollBar(book,Extended?262:152,Extended?220:98,Extended?75:155,firstRow,MaxScroll,Scroll);
+        Label(book,skills.Remaining.ToString(),Extended?82:81,Extended?174:267,30,14,12,Color.black);
+        ButtonAt(book,macro.gameObject.activeSelf?"收起":"技能组合",Extended?224:119,Extended?171:264,49,18,ToggleMacro,11);
+        Fit();
+    }
+
+    private void Wheel(PointerEventData e) => Scroll(firstRow-(int)Mathf.Sign(e.scrollDelta.y));
+
+    private void Raise(Entry entry)
+    {
+        if (!skills.Upgrade(entry)) return;
+        if (detail.gameObject.activeSelf && selected!=null) Select(selected);
+        else DrawBook();
+    }
+
+    private void ShowTip(Entry s)
+    {
+        Clear(tooltip);
+        int rank=skills.RankOf(s.id);
+        string desc=(SkillCatalog.Instance.Get(s.id)?.desc??"").Replace("\\n","\n").Replace("#c","").Replace("#","");
+        string Info(int n)
+        {
+            if(hints.TryGetValue(s.id,out var lines) && n<=lines.Length && !string.IsNullOrEmpty(lines[n-1]))
+                return lines[n-1].Replace("\\n","\n");
+            var a=s.AtLevel(n);
+            return Kind(s)+"  MP "+a.mpCon+(a.damage>0?"  攻击力 "+a.damage+"%":"");
+        }
+        string body=desc;
+        if(rank>0)body+="\n\n[当前等级 "+rank+"]\n"+Info(rank);
+        if(rank<s.level)body+="\n\n[下一级 "+(rank+1)+"]\n"+Info(rank+1);
+        string reason=skills.UpgradeBlock(s);
+        if(reason!=null)body+="\n"+reason;
+        body+=skills.CanUse(s)?"\n双击施放，右键试放，拖动绑定":"\n右键查看详情";
+        Label(tooltip,Name(s),8,6,224,21,14,Gold);
+        Icon(tooltip,10,33,s.id);
+        var text=Label(tooltip,body,50,32,181,245,12,Color.white,true);
+        text.alignment=TextAnchor.UpperLeft;
+        text.horizontalOverflow=HorizontalWrapMode.Wrap;
+        text.resizeTextForBestFit=true;
+        text.resizeTextMinSize=9;
+        text.resizeTextMaxSize=12;
+        float height=Mathf.Clamp(text.preferredHeight+46,82,288);
+        text.rectTransform.sizeDelta=new Vector2(181,height-40);
+        tooltip.sizeDelta=new Vector2(240,height);
+        tooltip.anchoredPosition=new Vector2(Width+3,0);
+        float scale=window.localScale.x;
+        float right=(canvas.rect.width/2-window.anchoredPosition.x)/scale-Width/2f;
+        if(right<243)
+        {
+            float left=(canvas.rect.width/2+window.anchoredPosition.x)/scale-Width/2f;
+            tooltip.anchoredPosition=left>right ? new Vector2(-Mathf.Min(243,left),0) :
+                new Vector2(Width+right-240,0);
+        }
+        tooltip.gameObject.SetActive(true);
+    }
+
+    private void HideSides()
+    {
+        if(previewFx!=null) previewFx.Stop();
+        skills.EditingName=false;
+        detail.gameObject.SetActive(false);
+        macro.gameObject.SetActive(false);
+        tooltip.gameObject.SetActive(false);
+        selected=null;
+    }
+
+    private void ToggleMacro()
+    {
+        bool open=!macro.gameObject.activeSelf;
+        HideSides();
+        macro.gameObject.SetActive(open);
+        if(open) DrawCombos();
+        DrawBook();
+    }
+
+    private void DrawCombos()
+    {
+        Clear(macro);
+        System.Array.Clear(sockets,0,sockets.Length);
+        macro.sizeDelta=new Vector2(Extended?180:207,Height);
+        if(Extended)
+        {
+            SpriteAt(macro,"ExMacro0",0,0);
+            SpriteAt(macro,"ExMacro1",5,22);
+            SpriteAt(macro,"ExMacro2",8,27);
+        }
+        else
+        {
+            SpriteAt(macro,"Macro0",0,0);
+            SpriteAt(macro,"Macro5",17,49);
+            SpriteAt(macro,"Macro6",17,188);
+            SpriteAt(macro,"Macro1",17,195);
+            Label(macro,"拖入技能，双击组合施放",8,22,191,18,11,Ink);
+            ScrollBar(macro,185,54,125,firstGroup,2,ScrollCombos);
+        }
+        SmallButton(macro,"Close",Extended?161:188,6,ToggleMacro);
+        int start=Extended?0:firstGroup;
+        for(int i=0;i<(Extended?5:3);i++)
+        {
+            int g=start+i;
+            int x=Extended?10:17,y=Extended?30+i*41:53+i*45;
+            if(group==g) SpriteAt(macro,Extended?"ExMacro3":"Macro2",x-2,y-2);
+            if(!Extended)
+            {
+                SpriteAt(macro,"Macro3",x,y);
+                SpriteAt(macro,"Macro4",x+126,y);
+            }
+            Entry first=null;
+            for(int j=0;j<3;j++)
+            {
+                int slot=j;
+                var node=Box(macro,"ComboSlot",x+3+j*(Extended?34:37),y+(Extended?0:3),32,32,Color.clear);
+                sockets[g*3+j]=node;
+                var entry=skills.ComboSkill(g,j);
+                if(entry!=null)
+                {
+                    if(first==null)first=entry;
+                    Icon(node,0,0,entry.id);
+                }
+                Listen(node,EventTriggerType.PointerClick,e=>{
+                    if(e.button==PointerEventData.InputButton.Right)
+                    {
+                        skills.Combos[g].ids[slot]=0;
+                        skills.SaveCombo(g);
+                    }
+                    group=g;
+                    DrawCombos();
+                });
+                Listen(node,EventTriggerType.Scroll,ComboWheel);
+            }
+            var output=Box(macro,"ComboResult",x+(Extended?124:129),y+(Extended?0:3),32,32,Color.clear);
+            if(first!=null)
+            {
+                Icon(output,0,0,first.id);
+                Entry lead=first;
+                Listen(output,EventTriggerType.BeginDrag,e=>{ BeginDrag(lead,e); comboDrag=g; });
+                Listen(output,EventTriggerType.Drag,DragMove);
+                Listen(output,EventTriggerType.EndDrag,e=>EndDrag(lead,e));
+            }
+            Listen(output,EventTriggerType.PointerClick,e=>{
+                if (first!=null && e.button==PointerEventData.InputButton.Left &&
+                    lastCombo==g && Time.unscaledTime-lastComboTime<0.4f)
+                {
+                    lastCombo=-1;
+                    skills.PlayCombo(g);
+                    return;
+                }
+                lastCombo=g;
+                lastComboTime=Time.unscaledTime;
+                if(group!=g){ group=g; DrawCombos(); }
+            });
+            Listen(output,EventTriggerType.Scroll,ComboWheel);
+        }
+        var combo=skills.Combos[group];
+        for(int j=0;j<3;j++)
+        {
+            var entry=skills.ComboSkill(group,j);
+            if(entry==null)continue;
+            Icon(macro,Extended?13:22,Extended?241:200,entry.id);
+            break;
+        }
+        var field=Box(macro,"ComboName",Extended?51:59,Extended?259:215,Extended?110:117,17,Color.white);
+        nameInput=field.gameObject.AddComponent<InputField>();
+        nameInput.targetGraphic=field.GetComponent<Image>();
+        nameInput.textComponent=Label(field,"",2,0,field.sizeDelta.x-4,17,12,Ink,true);
+        nameInput.textComponent.supportRichText=false;
+        nameInput.textComponent.resizeTextForBestFit=false;
+        nameInput.textComponent.horizontalOverflow=HorizontalWrapMode.Overflow;
+        nameInput.characterLimit=12;
+        nameInput.onValidateInput=(_,__,ch)=>ch=='|' || ch=='<' || ch=='>' ? '\0' : ch;
+        nameInput.text=combo.name??"";
+        nameInput.onEndEdit.AddListener(value=>{
+            combo.name=value.Trim();
+            skills.EditingName=false;
+            int owner=System.Array.IndexOf(skills.Combos,combo);
+            if(owner>=0) skills.SaveCombo(owner);
+        });
+        int cy=Extended?280:241;
+        var checkbox=Box(macro,"Shout",Extended?9:16,cy,Extended?107:166,16,Color.clear);
+        SpriteAt(checkbox,combo.shout?"Check1":"Check0",Extended?0:150,2);
+        Label(checkbox,"施放时喊出名称",Extended?15:0,0,Extended?91:148,16,11,Ink);
+        Click(checkbox.GetComponent<Image>(),()=>{
+            combo.shout=!combo.shout;
+            skills.SaveCombo(group);
+            DrawCombos();
+        });
+        ButtonAt(macro,"保存",Extended?120:154,Extended?280:265,46,17,()=>{
+            combo.name=nameInput.text.Trim();
+            skills.SaveCombo(group);
+            DrawCombos();
+        },11);
+    }
+
+    private void ComboWheel(PointerEventData e)
+    {
+        if(!Extended)ScrollCombos(firstGroup-(int)Mathf.Sign(e.scrollDelta.y));
+    }
+
+    private void ScrollCombos(int n)
+    {
+        firstGroup=Mathf.Clamp(n,0,2);
+        group=Mathf.Clamp(group,firstGroup,firstGroup+2);
+        DrawCombos();
+    }
+
+    private bool DropCombo(Entry skill,PointerEventData e)
+    {
+        if(!macro.gameObject.activeSelf || comboDrag>=0 || !skills.CanUse(skill)) return false;
+        for(int i=0;i<sockets.Length;i++)
+        {
+            if(sockets[i]==null || !RectTransformUtility.RectangleContainsScreenPoint(sockets[i],e.position,e.pressEventCamera))continue;
+            group=i/3;
+            skills.Combos[group].ids[i%3]=skill.id;
+            skills.SaveCombo(group);
+            DrawCombos();
+            return true;
+        }
+        return false;
+    }
+
     private static void Clear(RectTransform rt)
     {
         foreach (Transform child in rt)
@@ -315,7 +791,7 @@ internal sealed class MapSkillUI
 
     private void DragSource(RectTransform row, Entry skill)
     {
-        var trigger = row.gameObject.AddComponent<EventTrigger>();
+        var trigger = row.GetComponent<EventTrigger>() ?? row.gameObject.AddComponent<EventTrigger>();
         if (trigger.triggers == null) trigger.triggers = new List<EventTrigger.Entry>();
         AddTrigger(trigger, EventTriggerType.BeginDrag, e => BeginDrag(skill, e));
         AddTrigger(trigger, EventTriggerType.Drag, DragMove);
@@ -333,6 +809,7 @@ internal sealed class MapSkillUI
     {
         if (!skills.CanUse(skill)) return;
         CancelDrag();
+        tooltip.gameObject.SetActive(false);
         dragging = skill;
         fx.SetIcon(dragIcon, skill.id);
         dragGhost.gameObject.SetActive(true);
@@ -351,9 +828,11 @@ internal sealed class MapSkillUI
     {
         if (dragging == null) return;
         int slot = SlotAt(e.position, e.pressEventCamera);
+        if (DropCombo(skill,e)) { CancelDrag(); return; }
         if (slot >= 0 && skills.CanUse(skill))
         {
-            skills.Assign(skill, slot);
+            if (comboDrag>=0) skills.BindCombo(comboDrag,slot);
+            else skills.Assign(skill, slot);
             Refresh();
             if (binding != null && selected != null && selected.id == skill.id)
                 binding.text = Name(skill) + "  已装配到技能栏 " + (slot + 1);
@@ -364,6 +843,7 @@ internal sealed class MapSkillUI
     private void CancelDrag()
     {
         dragging = null;
+        comboDrag = -1;
         if (dragGhost != null) dragGhost.gameObject.SetActive(false);
         HighlightSlot(-1);
     }
@@ -412,6 +892,9 @@ internal sealed class MapSkillUI
     {
         var label = MapChat.Label(parent, value, font, x, y, w, h, size, color);
         if (left) label.alignment = TextAnchor.MiddleLeft;
+        label.resizeTextForBestFit=true;
+        label.resizeTextMinSize=Mathf.Min(9,size);
+        label.resizeTextMaxSize=size;
         return label;
     }
 

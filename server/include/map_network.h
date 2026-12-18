@@ -47,5 +47,6 @@ public:
     explicit MapNetwork(TcpServer& s) : server(s) {}
     void bind(Dispatcher&);
     void disconnect(Id);
+    bool near_point(Id id, int map, int x, int y, int radius) const;
 };
 } // namespace net

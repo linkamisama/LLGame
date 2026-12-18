@@ -23,16 +23,28 @@ public class MapleCharacterRenderer : MonoBehaviour
     // 动作帧的 z 层决定遮挡，挂点仍按部件的原始 role 解算。
     private static readonly string[] DrawOrder =
     {
-        "backHair", "backHairBelowCap", "cape", "shield",
-        "backWeapon", "weaponBelowBody", "body", "backBody", "shoes", "pants",
-        "mail", "mailChest", "backMailChest", "weaponOverBody", "handBelowWeapon",
+        "characterStart", "backWing", "backHair", "backHairBelowCap", "backHairBelowCapNarrow",
+        "backHairBelowCapWide", "backCape", "cape", "backHairOverCape", "hairBelowBody",
+        "capeBelowBody", "capBelowBody", "capAccessoryBelowBody", "shieldBelowBody", "shield",
+        "backWeapon", "backWeaponOverShield", "mailChestBelowBody", "weaponBelowBody", "body", "backBody",
+        "pantsBelowShoes", "backPantsBelowShoes", "shoes", "backShoes", "mailChestBelowPants",
+        "backMailChestBelowPants", "pants", "backPants", "shoesOverPants", "pantsOverShoesBelowMailChest",
+        "backPantsOverShoesBelowMailChest", "mail", "mailChest", "backMailChest", "pantsOverMailChest",
+        "backPantsOverMailChest", "mailChestOverPants", "backMailChestOverPants", "shoesTop", "mailChestTop",
+        "mailChestOverHighest", "weaponOverBody", "handBelowWeapon", "gloveBelowWeapon",
         "weaponBelowArm", "weapon", "arm", "armBelowHead", "armBelowHeadOverMailChest",
-        "mailArm", "mailArmBelowHead", "mailArmBelowHeadOverMailChest", "weaponOverArm", "glove",
+        "gloveBelowMailArm", "gloveWristBelowMailArm", "mailArm", "mailArmBelowHead",
+        "mailArmBelowHeadOverMailChest", "weaponOverArm", "glove", "backGlove", "gloveWrist",
         "hand", "lHand", "rHand", "lWrist", "rWrist", "lGlove", "rGlove", "weaponOverHand",
-        "gloveOverBody", "gloveOverHand", "weaponOverGlove", "backWeaponOverGlove",
-        "head", "backHead", "face", "hair", "hairShade", "hairOverHead", "cap", "accessory", "ring",
+        "gloveOverBody", "gloveWristOverBody", "gloveOverHand", "weaponOverGlove", "backWeaponOverGlove",
+        "weaponWristOverGlove", "gloveBelowHead", "gloveWristBelowHead", "head", "backHead",
+        "accessoryFaceBelowFace", "face", "accessoryFace", "hair", "hairShade", "hairOverHead",
+        "accessoryFaceOverFaceBelowCap", "accessoryEye", "capBelowAccessory", "cap", "backCap",
+        "capOverHair", "backCapOverHair", "backCapAccessory", "accessoryEar", "backAccessoryEar",
+        "accessoryEyeOverCap", "accessory", "ring", "capeOverHead", "backWeaponOverHead", "shieldOverHair",
         "armOverHairBelowWeapon", "mailArmOverHairBelowWeapon", "armOverHair", "handOverHair",
-        "mailArmOverHair", "gloveArmOverHair", "gloveOverHead", "weaponArmOverHair"
+        "mailArmOverHair", "gloveArmOverHair", "gloveOverHead", "gloveOverHair", "gloveWristOverHair",
+        "weaponArmOverHair", "characterEnd"
     };
 
     // 纸娃娃槽位编号：0-5 与创建角色界面一致（历史编号，勿改），6+ 为装备槽。
@@ -136,7 +148,7 @@ public class MapleCharacterRenderer : MonoBehaviour
         {
             int slot = drawSlots[i];
             int id = look.wardrobe != null ? look.wardrobe.VisibleSlot(look, slot) : look.GetSlot(slot);
-            DrawItem(pending, standBook, actionBook, action, frame, id);
+            DrawItem(pending, standBook, actionBook, action, frame, id, slot == SlotWeapon ? look.weaponId : 0);
         }
 
         Vector2 bodyNavel = Vector2.zero;
@@ -309,10 +321,24 @@ public class MapleCharacterRenderer : MonoBehaviour
     }
 
     private void DrawItem(List<PendingPiece> pending, StandFrameBook standBook,
-        CharacterActionBook actionBook, string action, int frame, int itemId)
+        CharacterActionBook actionBook, string action, int frame, int itemId, int weaponId = 0)
     {
-        var entry = actionBook.Get(itemId, action, frame);
+        if (itemId <= 0) return;
+        StandEntry entry = null;
+        if (itemId / 10000 == 170)
+        {
+            string family = (weaponId / 10000 % 100) + "/";
+            entry = actionBook.Get(itemId, family + action, frame)
+                ?? actionBook.Get(itemId, action, frame);
+            // 点装没有对应攻击姿势时沿用实装，不拿站立图代替刺击。
+            if (entry == null && weaponId > 0 && action != "stand1" && action != "stand2")
+                itemId = weaponId;
+        }
+        entry = entry ?? actionBook.Get(itemId, action, frame);
+        if (entry == null && (action == "ladder" || action == "rope"))
+            entry = actionBook.Get(itemId, "backDefault", 0);
         if (entry == null) entry = actionBook.Get(itemId, action, 0);
+        if (entry == null) entry = actionBook.Get(itemId, "default", 0);
         // 全部装备是按需加载的，某些动作没图：退回这件装备自己的站立帧，别整件消失。
         if (entry == null) entry = actionBook.Get(itemId, "stand1", 0);
         if (entry == null) entry = actionBook.Get(itemId, "stand2", 0);
@@ -343,13 +369,17 @@ public class MapleCharacterRenderer : MonoBehaviour
         for (int i = 0; i < entry.pieces.Count; i++)
         {
             var piece = entry.pieces[i];
-            string role = System.Array.IndexOf(DrawOrder, piece.layer) >= 0 ? piece.layer : null;
+            string role = piece.layer != null && LayerRanks.ContainsKey(piece.layer) ? piece.layer : null;
             // 时装图集常用 default 作层名，按部位归层，避免帽子遮住面饰。
-            if (entry.folder == "Cap") role = "cap";
-            if (entry.folder == "Accessory" && piece.role == "default") role = "accessory";
+            if (role == null && entry.folder == "Cap") role = "cap";
+            if (role == null && entry.folder == "Accessory" && piece.role == "default") role = "accessory";
             if (liftBackHair && (piece.role == "backHair" || piece.role == "backHairBelowCap"))
                 role = "hair";
-            pending.Add(new PendingPiece { tex = tex, piece = piece, roleOverride = role });
+            var page = piece.page == 0 ? tex : Resources.Load<Texture2D>(
+                MakeCharCatalog.SpriteResourcePath(entry.folder, itemId) + "_" + piece.page);
+            if (page == null) continue;
+            page.filterMode = FilterMode.Point;
+            pending.Add(new PendingPiece { tex = page, piece = piece, roleOverride = role });
         }
     }
 
@@ -427,7 +457,7 @@ public class MapleCharacterRenderer : MonoBehaviour
         hitBlink = null;
     }
 
-    private void ClearPieces()
+    internal void ClearPieces()
     {
         for (int i = transform.childCount - 1; i >= 0; i--)
         {
@@ -479,14 +509,19 @@ public class MapleCharacterRenderer : MonoBehaviour
             DestroyImmediate(target);
     }
 
+    private static readonly Dictionary<string, int> LayerRanks = BuildLayerRanks();
+
+    private static Dictionary<string, int> BuildLayerRanks()
+    {
+        var result = new Dictionary<string, int>(DrawOrder.Length);
+        for (int i = 0; i < DrawOrder.Length; i++) result.Add(DrawOrder[i], i);
+        return result;
+    }
+
     private static int RoleRank(string pieceName)
     {
         string role = pieceName.StartsWith("Piece_") ? pieceName.Substring(6) : pieceName;
-        for (int i = 0; i < DrawOrder.Length; i++)
-        {
-            if (DrawOrder[i] == role) return i;
-        }
-        return 50;
+        return LayerRanks.TryGetValue(role, out int rank) ? rank : DrawOrder.Length;
     }
 
     public static void EnsureLayerImages(Transform root, MapleCharacterRenderer renderer)
@@ -517,6 +552,7 @@ public class MapleCharacterRenderer : MonoBehaviour
 public class StandPiece
 {
     public string role, layer;
+    public int page;
     public string anchor;
     public float x, y, w, h, px, py, mx, my, nx, ny;
     // 头部专用：ear 锚点向量（旧数据缺省为 0）。
@@ -833,6 +869,8 @@ public class CharacterActionBook
         var itemActions = item.ContainsKey("actions") ? item["actions"] as Dictionary<string, object> : null;
         if (itemActions == null) return;
 
+        item.TryGetValue("parts", out var rawParts);
+        var parts = rawParts as List<object>;
         foreach (var actionKv in itemActions)
         {
             var framesRaw = actionKv.Value as List<object>;
@@ -845,9 +883,15 @@ public class CharacterActionBook
                 for (int i = 0; i < piecesRaw.Count; i++)
                 {
                     var pieceRaw = piecesRaw[i] as Dictionary<string, object>;
+                    if (pieceRaw == null && parts != null)
+                    {
+                        int index = (int)ToFloat(piecesRaw[i], -1);
+                        if (index >= 0 && index < parts.Count) pieceRaw = parts[index] as Dictionary<string, object>;
+                    }
                     if (pieceRaw == null) continue;
                     entry.pieces.Add(new StandPiece
                     {
+                        page = Int(pieceRaw, "page"),
                         layer = pieceRaw.ContainsKey("layer") ? pieceRaw["layer"] as string : null,
                         role = pieceRaw.ContainsKey("role") ? pieceRaw["role"] as string : "",
                         anchor = pieceRaw.ContainsKey("anchor") ? pieceRaw["anchor"] as string : "navel",
@@ -870,6 +914,13 @@ public class CharacterActionBook
                     });
                 }
                 _entries[Key(itemId, actionKv.Key, frame)] = entry;
+                // 通用点装常把共用动画只放在一种武器目录中。精确类型优先。
+                int slash = actionKv.Key.IndexOf('/');
+                if (itemId / 10000 == 170 && slash > 0 && int.TryParse(actionKv.Key.Substring(0, slash), out _))
+                {
+                    string shared = Key(itemId, actionKv.Key.Substring(slash + 1), frame);
+                    if (!_entries.ContainsKey(shared)) _entries[shared] = entry;
+                }
             }
         }
     }

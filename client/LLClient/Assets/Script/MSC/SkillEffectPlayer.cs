@@ -376,9 +376,10 @@ public class SkillEffectPlayer : MonoBehaviour
     // 地图中一次施法、在途弹丸和多目标命中可以同时存在。
     private readonly List<RawImage> layers = new List<RawImage>();
 
-    public void SetIcon(RawImage icon, int skillId)
+    public void SetIcon(RawImage icon, int skillId, string state = "icon")
     {
-        var frame = skillId == 0 ? null : LoadFrames(skillId).Find(f => f.path == "icon");
+        var frames = skillId == 0 ? null : LoadFrames(skillId);
+        var frame = frames?.Find(f => f.path == state) ?? frames?.Find(f => f.path == "icon");
         icon.enabled = frame != null && SetRegion(icon, frame);
         icon.raycastTarget = false;
     }
@@ -431,6 +432,19 @@ public class SkillEffectPlayer : MonoBehaviour
     {
         var frames = Track(skill, characterLevel, "effect", variant);
         if (frames.Count > 0) StartCoroutine(Animate(frames, null, 0, rate));
+        if (!skill.IsBurster) return;
+
+        // effect0 是起手，effect1..3 分别在 600/750/900ms 出枪。
+        // 每层的首帧透明占位自带延时，必须从同一时刻开始播放。
+        var source = LoadFrames(skill.id);
+        for (int i = 0; i <= skill.attackCount; i++)
+        {
+            string key = "effect" + i;
+            var layer = source.FindAll(f => f.group == key);
+            if (layer.Count == 0) continue;
+            layer.Sort((a,b) => FrameNumber(a.path).CompareTo(FrameNumber(b.path)));
+            StartCoroutine(Animate(layer, null, 0, rate));
+        }
     }
 
     // 目标提供世界坐标，角色移动、转身和目标移动均不改变弹丸的发射点。

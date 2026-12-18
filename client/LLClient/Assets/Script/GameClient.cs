@@ -93,21 +93,11 @@ public partial class GameClient : MonoBehaviour
         public const ushort C2S_ACCOUNT_LOGIN = 106;
         public const ushort S2C_ACCOUNT_LOGIN_RESP = 204;
 
-        // 钓鱼与背包：计时和抽鱼都由服务端裁决
-        public const ushort C2S_FISH_CAST = 109;
-        public const ushort S2C_FISH_CAST_RESP = 209;
-        public const ushort C2S_FISH_SETTLE = 110;
-        public const ushort S2C_FISH_RESULT = 210;
-        public const ushort C2S_BAG_QUERY = 111;
-        public const ushort S2C_BAG_DATA = 211;
-        public const ushort C2S_FISH_SELL = 112;
-        public const ushort S2C_FISH_SELL_RESP = 212;
-
         // 版本推送：登录成功时服务器主动下发，检测到发新版时再推一次
         public const ushort C2S_VERSION_QUERY = 113;
         public const ushort S2C_VERSION_INFO = 213;
 
-        // 排行榜：body 发 "coins" / "dex"，回 "OK|type|myRank|myValue|total|name:value;..."
+        // 排行榜：body 发 "coins"，回 "OK|type|myRank|myValue|total|name:value;..."
         public const ushort C2S_RANK_QUERY = 114;
         public const ushort S2C_RANK_DATA = 214;
 
@@ -125,10 +115,12 @@ public partial class GameClient : MonoBehaviour
         public const ushort C2S_MAP_STATE = 121, C2S_MAP_HIT = 122, C2S_CHANNEL = 123;
         public const ushort S2C_MAP_SELF = 321, S2C_MAP_PEER = 322, S2C_MAP_LEAVE = 323,
             S2C_MAP_MOBS = 324, S2C_MAP_DAMAGE = 325, S2C_CHANNEL = 326, S2C_MAP_CONTACT = 327;
+        public const ushort C2S_SALON = 125, S2C_SALON_RESULT = 225;
         public const ushort C2S_SAVE_CHAR = 120;
         public const ushort S2C_SAVE_CHAR_RESP = 220;
 
-        // GM 频道：只有白名单账号（服务端按账号名判定）能发能收
+        // GM 频道：只有白名单账号（服务端按 UID 判定）能发能收
+        public const ushort C2S_GM_ACTION = 124, S2C_GM_RESULT = 224;
         public const ushort C2S_GM_CHAT = 116;
         public const ushort S2C_GM_CHAT = 216;
     }
@@ -284,7 +276,7 @@ public partial class GameClient : MonoBehaviour
         if (UpdatesEnabled) StartCoroutine(CheckUpdateRoutine());
         // 仅在指定的自测环境下自动登录。
         if (System.Environment.GetEnvironmentVariable("LLGAME_AUTOTEST") == "1")
-            Invoke("DebugAutoLogin", 1.5f);
+            Invoke(nameof(OnLoginClick), 1.5f);
     }
 
     /// <summary>
@@ -1499,6 +1491,14 @@ if ((Split-Path -Parent $stage) -eq $dir -and (Split-Path -Leaf $stage) -match '
             case Cmd.S2C_RENAME_RESP:
                 OnRenameResponse(body);
                 break;
+            case Cmd.S2C_SALON_RESULT:
+                if (loggedIn && mapMode != null)
+                {
+                    var result = body.Split('|');
+                    if (result.Length == 3 && result[1] == playerUid)
+                        mapMode.SalonResult(result[0] == "OK", result[2]);
+                }
+                break;
             case Cmd.S2C_SAVE_CHAR_RESP:
                 OnSaveCharResponse(body);
                 break;
@@ -1507,6 +1507,9 @@ if ((Split-Path -Parent $stage) -eq $dir -and (Split-Path -Leaf $stage) -match '
                 break;
             case Cmd.S2C_CHAR_CREATE_RESP:
                 OnCharacterCreateResponse(body);
+                break;
+            case Cmd.S2C_GM_RESULT:
+                OnGmResult(body);
                 break;
             case Cmd.S2C_GM_CHAT:
                 OnGmChat(body);
@@ -1546,6 +1549,7 @@ if ((Split-Path -Parent $stage) -eq $dir -and (Split-Path -Leaf $stage) -match '
         lastProgress = null;
         legacySave = false;
         // 登录回包第 4 段是 GM 标记：只有服务端认的白名单账号才有 "1"
+        gmPending = false;
         SetGmAccount(parts.Length > 3 && parts[3] == "1");
         UpdateChatUserLabel();
         if (loginErrorText != null) loginErrorText.text = "";
@@ -1570,9 +1574,6 @@ if ((Split-Path -Parent $stage) -eq $dir -and (Split-Path -Leaf $stage) -match '
         ClosePetMenu();
         CloseSettingsPanel();
         CloseAboutPanel();
-        // 图鉴/背包/排行榜比聊天窗口大：不收起来窗口会按面板尺寸撑开，聊天条被塞进大窗里错位
-        HideBestiaryPanel();
-        HideBackpackPanel();
         HideRankPanel();
         HideRenamePanel();
         // 打开聊天即视为已读：清掉未读计数，右上角感叹号随之收起
@@ -1658,22 +1659,17 @@ if ((Split-Path -Parent $stage) -eq $dir -and (Split-Path -Leaf $stage) -match '
 
         if (!loggedIn) return;
 
-        // 菜单/设置/图鉴/背包开着时：ESC 或点面板外关闭；此时不响应回车打开聊天
         bool menuOn = petMenu != null && petMenu.activeSelf;
         bool settingsOn = settingsPanel != null && settingsPanel.activeSelf;
         bool aboutOn = aboutPanel != null && aboutPanel.activeSelf;
-        bool bestiaryOn = bestiaryPanel != null && bestiaryPanel.activeSelf;
-        bool backpackOn = backpackPanel != null && backpackPanel.activeSelf;
         bool rankOn = rankPanel != null && rankPanel.activeSelf;
         bool renameOn = renamePanel != null && renamePanel.activeSelf;
-        if (menuOn || settingsOn || aboutOn || bestiaryOn || backpackOn || rankOn || renameOn)
+        if (menuOn || settingsOn || aboutOn || rankOn || renameOn)
         {
             GameObject overlay = settingsOn ? settingsPanel
                 : (aboutOn ? aboutPanel
-                : (bestiaryOn ? bestiaryPanel
-                : (backpackOn ? backpackPanel
-                : (rankOn ? rankPanel : (renameOn ? renamePanel : petMenu)))));
-            bool dialogOn = settingsOn || aboutOn || bestiaryOn || backpackOn || rankOn || renameOn;
+                : (rankOn ? rankPanel : (renameOn ? renamePanel : petMenu)));
+            bool dialogOn = settingsOn || aboutOn || rankOn || renameOn;
             bool outside = false;
             // 刚弹出的这一小段时间内不放行「点外面关闭」：菜单项是鼠标抬起时才回调的，
             // 这一下点击会被误判成“点在外面”，面板会瞬间被关掉。
@@ -1683,15 +1679,12 @@ if ((Split-Path -Parent $stage) -eq $dir -and (Split-Path -Leaf $stage) -match '
             {
                 RectTransform overlayRt = overlay.GetComponent<RectTransform>();
                 outside = overlayRt != null && !RectTransformUtility.RectangleContainsScreenPoint(overlayRt, Input.mousePosition);
-                // 设置/关于/图鉴/背包是宠物头顶的正常窗口：只有点到宠物身上才收起，别被误点一下关掉
                 if (dialogOn) outside = outside && Input.mousePosition.y <= PetWindowHeight + 6f;
             }
             if (Input.GetKeyDown(KeyCode.Escape) || outside)
             {
                 if (settingsOn) CloseSettingsPanel();
                 else if (aboutOn) CloseAboutPanel();
-                else if (bestiaryOn) CloseBestiaryPanel();
-                else if (backpackOn) CloseBackpackPanel();
                 else if (rankOn) CloseRankPanel();
                 else if (renameOn) CloseRenamePanel();
                 else ClosePetMenu();
@@ -1734,8 +1727,6 @@ if ((Split-Path -Parent $stage) -eq $dir -and (Split-Path -Leaf $stage) -match '
     // 桌宠是上一档 270×300 的一半。聊天是贴在宠物头顶的小条，不另开大窗口。
     const float PetWindowWidth = 135f;
     const float PetWindowHeight = 150f;
-    // 钓鱼不再放大窗口：帧图和 idle 一样是 316×316，宠物格尺寸保持不变，
-    // 否则一抛竿宠物会突然变大三倍。所有动作统一按 idle 的格子显示。
     const float ChatWindowWidth = 260f;
     const float ChatStripHeight = 190f;
     // 未读感叹号：贴在宠物右上角内侧，尺寸取窗口的 1/5 左右，够醒目又不挡脸
@@ -1754,49 +1745,18 @@ if ((Split-Path -Parent $stage) -eq $dir -and (Split-Path -Leaf $stage) -match '
         LayoutPetChrome(petOnly);
         bool settingsOn = settingsPanel != null && settingsPanel.activeSelf;
         bool aboutOn = aboutPanel != null && aboutPanel.activeSelf;
-        bool bestiaryOn = bestiaryPanel != null && bestiaryPanel.activeSelf;
-        bool backpackOn = backpackPanel != null && backpackPanel.activeSelf;
         bool rankOn = rankPanel != null && rankPanel.activeSelf;
         bool renameOn = renamePanel != null && renamePanel.activeSelf;
         bool updateOn = updatePanel != null && updatePanel.activeSelf;
-        bool dialogOn = settingsOn || aboutOn || bestiaryOn || backpackOn || rankOn || renameOn || updateOn;
+        bool dialogOn = settingsOn || aboutOn || rankOn || renameOn || updateOn;
         bool chatOn = chatPanel != null && chatPanel.activeSelf;
         bool menuOn = (petMenu != null && petMenu.activeSelf) || dialogOn;
         float stage = StageSize;
 #if !UNITY_EDITOR && UNITY_STANDALONE_WIN
         // 每个界面占「宠物头顶」那一条的高度各不一样：
-        // 设置/关于 320、图鉴/背包 560、排行榜 500、改名 250、右键菜单 436、聊天条 190。
         float strip;
         float width;
-        if (fishingActive)
-        {
-            // 钓鱼和 idle 共用同一个宠物格，不放大；浮层打开时按浮层本身撑开。
-            // 这里必须走 CurrentDialog*，不能一律用菜单尺寸：图鉴/背包是 480×560，
-            // 塞进 260 宽的窗口只会露出一条，看起来就像面板被放大又错位了。
-            if (dialogOn)
-            {
-                strip = CurrentDialogStripHeight();
-                width = CurrentDialogWidth();
-            }
-            else if (chatOn)
-            {
-                // 钓鱼中双击宠物：聊天条要照常展开，否则 260×190 的聊天 UI
-                // 被塞进 135×150 的宠物小窗，整块界面就挤炸了。
-                strip = ChatStripHeight;
-                width = ChatWindowWidth;
-            }
-            else if (menuOn)
-            {
-                strip = PetMenuHeight;
-                width = ChatWindowWidth;
-            }
-            else
-            {
-                strip = 0f;
-                width = PetWindowWidth;
-            }
-        }
-        else if (dialogOn)
+        if (dialogOn)
         {
             strip = CurrentDialogStripHeight();
             width = CurrentDialogWidth();
@@ -1834,7 +1794,6 @@ if ((Split-Path -Parent $stage) -eq $dir -and (Split-Path -Leaf $stage) -match '
 #endif
     }
 
-    /// <summary>宠物区域高度：钓鱼和 idle 一样，不再放大。</summary>
     private float StageSize
     {
         get { return PetWindowHeight; }
@@ -1844,8 +1803,6 @@ if ((Split-Path -Parent $stage) -eq $dir -and (Split-Path -Leaf $stage) -match '
     private float CurrentDialogStripHeight()
     {
         if (updatePanel != null && updatePanel.activeSelf) return UpdatePanelHeight;
-        if (bestiaryPanel != null && bestiaryPanel.activeSelf) return BestiaryPanelHeight;
-        if (backpackPanel != null && backpackPanel.activeSelf) return BackpackPanelHeight;
         if (rankPanel != null && rankPanel.activeSelf) return RankPanelHeight;
         if (renamePanel != null && renamePanel.activeSelf) return RenamePanelHeight;
         return PanelWindowHeight;   // 设置 / 关于
@@ -1854,8 +1811,6 @@ if ((Split-Path -Parent $stage) -eq $dir -and (Split-Path -Leaf $stage) -match '
     private float CurrentDialogWidth()
     {
         if (updatePanel != null && updatePanel.activeSelf) return UpdatePanelWidth;
-        if (bestiaryPanel != null && bestiaryPanel.activeSelf) return BestiaryPanelWidth;
-        if (backpackPanel != null && backpackPanel.activeSelf) return BackpackPanelWidth;
         if (rankPanel != null && rankPanel.activeSelf) return RankPanelWidth;
         if (renamePanel != null && renamePanel.activeSelf) return RenamePanelWidth;
         return PanelWindowWidth;    // 设置 / 关于
@@ -2022,6 +1977,11 @@ if ((Split-Path -Parent $stage) -eq $dir -and (Split-Path -Leaf $stage) -match '
 
     protected void Update()
     {
+        if (gmPending && (!running || !loggedIn || Time.realtimeSinceStartup >= gmDeadline))
+        {
+            gmPending = false;
+            mapMode?.GmStatus("未收到服务器确认，请重新登录核对结果");
+        }
         // 主线程队列：把后台线程收到的包派发到主线程
         lock (queueLock)
         {
@@ -2046,7 +2006,7 @@ if ((Split-Path -Parent $stage) -eq $dir -and (Split-Path -Leaf $stage) -match '
         FitAccountScene();
 
         // 纸娃娃桌宠自己按 actions.json 播放；旧 Kuromi 序列帧只作为兜底。
-        if (petPanel != null && petPanel.activeSelf && petImage != null && !fishingActive)
+        if (petPanel != null && petPanel.activeSelf && petImage != null)
         {
             if (petCharacterAnimator != null)
             {

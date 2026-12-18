@@ -331,7 +331,7 @@ public sealed class MapBagUI : MonoBehaviour
         actionLabel.text = worn ? "卸下装备" : "穿戴装备";
         if (selected == 0)
         {
-            attributes.text = "此分类暂无道具\n\n打怪拾取或通过 GM 面板\n领取满级装备。";
+            attributes.text = "此分类暂无道具\n\n打怪可拾取道具。";
             return;
         }
         if (!ItemCatalog.TryGet(selected, out var item) || slot < SlotCoat)

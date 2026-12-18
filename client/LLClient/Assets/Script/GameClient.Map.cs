@@ -90,6 +90,40 @@ public partial class GameClient
 
     // ---------------------------------------------------------------- 进度回写
 
+    internal bool CanUseGm => loggedIn && isGmAccount;
+    private bool gmPending;
+    private float gmDeadline;
+
+    internal string RequestGm(string action)
+    {
+        if (!CanUseGm || !running || stream == null || !InMapMode) return "未连接或没有 GM 权限";
+        if (gmPending) return "上一条操作正在等待服务器确认";
+        // TCP 保序，先提交地图里尚未定时保存的正常进度。
+        FlushProgressSave(true);
+        gmPending = true;
+        gmDeadline = Time.realtimeSinceStartup + 10f;
+        Send(Cmd.C2S_GM_ACTION, action);
+        return "等待服务器确认…";
+    }
+
+    private void OnGmResult(string body)
+    {
+        if (!loggedIn || mapMode == null || string.IsNullOrEmpty(body)) return;
+        var f = body.Split('|');
+        if (f.Length < 3 || f[1] != playerUid) return;
+        if (f[0] == "OK" && f[2] == "sync")
+        {
+            if (f.Length == 4) mapMode.ApplyServerEquipment(f[3], false);
+            return;
+        }
+        if (!CanUseGm) return;
+        gmPending = false;
+        if (f[0] == "ERR") { mapMode.GmStatus("服务器拒绝操作：" + f[2]); return; }
+        if (f[0] != "OK") return;
+        lastProgress = null;
+        mapMode.ApplyGmResult(f);
+    }
+
     private Coroutine saveLoop;
     private string lastProgress;
     private bool legacySave;
@@ -111,7 +145,7 @@ public partial class GameClient
 
     private void FlushProgressSave(bool force)
     {
-        if (!loggedIn || !running || !InMapMode || !mapMode.TryGetPosition(out var point)) return;
+        if (gmPending || !loggedIn || !running || !InMapMode || !mapMode.TryGetPosition(out var point)) return;
         var stats = mapMode.Stats;
         if (stats == null) return;
         string body = string.Format(

@@ -1,16 +1,17 @@
 #include "game_logic.h"
+#include "gm_catalog.h"
+#include <algorithm>
+#include <iterator>
 #include <cerrno>
 
 #include <cstdlib>
 #include <ctime>
 #include <exception>
-#include <fstream>
 #include <sstream>
 #include <utility>
 #include <vector>
 
 
-#include "fish_catalog.h"
 #include "packet.h"
 
 namespace net {
@@ -26,13 +27,6 @@ bool is_first_job(std::int64_t job) {
     }
 }
 
-int env_int(const char* name, int def) {
-    const char* v = std::getenv(name);
-    if (v == nullptr || *v == '\0') return def;
-    const int n = std::atoi(v);
-    return n > 0 ? n : def;
-}
-
 }  // namespace
 
 GameLogic::GameLogic(TcpServer& server, IStorage& storage,
@@ -43,72 +37,48 @@ GameLogic::GameLogic(TcpServer& server, IStorage& storage,
       accounts_(accounts),
       profiles_(profiles),
       rng_(std::random_device{}()) {
-    wait_min_ = env_int("LLGAME_FISH_WAIT_MIN", 60);
-    wait_max_ = env_int("LLGAME_FISH_WAIT_MAX", 300);
-    if (wait_max_ < wait_min_) wait_max_ = wait_min_;
-    log("fish", "wait window " + std::to_string(wait_min_) + "-" +
-                    std::to_string(wait_max_) + "s");
-
-    // 版本推送的登记文件：发版时覆盖它即可，进程不用重启
-    const char* update_file = std::getenv("LLGAME_UPDATE_FILE");
-    update_file_ = (update_file != nullptr && *update_file != '\0')
-                       ? update_file
-                       : "update.txt";
+    // Only accounts already registered at startup can be privileged.
+    if (const char* ids = std::getenv("LLGAME_GM_UIDS")) {
+        for (const auto& token : split_character_fields(ids, ',')) {
+            std::uint64_t id = 0;
+            if (token.size() <= 10 && parse_u64_text(token, id) && id && id <= 0xffffffffULL &&
+                accounts_.contains_uid(static_cast<std::uint32_t>(id)))
+                gm_uids_.insert(static_cast<std::uint32_t>(id));
+        }
+    }
     reload_update_info();
     server_.on_tick([this]() {
         const auto now = std::chrono::steady_clock::now();
         if (now < next_version_check_) return;
         next_version_check_ = now + std::chrono::seconds(1);
         const auto before = version_body();
-        reload_update_info();
+        try { reload_update_info(); }
+        catch (const DatabaseError& e) {
+            log("database", e.what());
+            next_version_check_ = now + std::chrono::seconds(10);
+            return;
+        }
         const auto after = version_body();
         if (after == before) return;
         log("update", "broadcast version " + update_.version);
         server_.broadcast(S2C_VERSION_INFO, after);
     });
     if (update_.version.empty()) {
-        log("update", "no version registered (" + update_file_ + ")");
+        log("update", "no version registered");
     } else {
         log("update", "latest " + update_.version + (update_.forced ? " (forced)" : "") +
                           " -> " + update_.url);
     }
 }
 
-// 版本登记文件格式（一行，竖线分隔）：
-//   1.2.5|https://.../LLClient_v1.2.5_win64.zip|修复图鉴显示\n新增版本推送|0
-// notes 里用字面量 \n 表示换行；forced=1 表示客户端必须更新。
 void GameLogic::reload_update_info() {
-    std::ifstream in(update_file_);
-    if (!in) {
-        if (errno == ENOENT) update_ = UpdateInfo{};
-        return;
-    }
-
-    UpdateInfo info;
-    std::string line;
-    while (std::getline(in, line)) {
-        if (line.compare(0, 3, "\xEF\xBB\xBF") == 0) line.erase(0, 3);
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (line.empty() || line[0] == '#') continue;
-
-        // version|url|notes|forced，按 | 切成最多 4 段
-        std::vector<std::string> f;
-        std::size_t start = 0;
-        while (f.size() < 3) {
-            const std::size_t sep = line.find('|', start);
-            if (sep == std::string::npos) break;
-            f.push_back(line.substr(start, sep - start));
-            start = sep + 1;
-        }
-        f.push_back(line.substr(start));
-
-        info.version = f[0];
-        if (f.size() > 1) info.url = f[1];
-        if (f.size() > 2) info.notes = f[2];
-        if (f.size() > 3) info.forced = (f[3] == "1" || f[3] == "true");
-        break;   // 只认第一行有效内容
-    }
-    if (!in.bad()) update_ = info;
+    auto rows = accounts_.latest_release();
+    update_ = UpdateInfo{};
+    if (rows.empty()) return;
+    update_.version = rows[0][0];
+    update_.url = rows[0][1];
+    update_.notes = rows[0][2];
+    update_.forced = rows[0][3] == "t";
 }
 
 void GameLogic::handle_version_query(Session& session, const std::string&) {
@@ -133,14 +103,11 @@ void GameLogic::register_handlers(Dispatcher& d) {
          std::bind(&GameLogic::handle_register, this, _1, _2));
     d.on(C2S_ACCOUNT_LOGIN,
          std::bind(&GameLogic::handle_account_login, this, _1, _2));
+    d.on(C2S_GM_CHAT, std::bind(&GameLogic::handle_gm_chat, this, _1, _2));
+    d.on(C2S_GM_ACTION, std::bind(&GameLogic::handle_gm, this, _1, _2));
     d.on(C2S_CHAT, std::bind(&GameLogic::handle_chat, this, _1, _2));
     d.on(C2S_MOVE, std::bind(&GameLogic::handle_move, this, _1, _2));
     d.on(C2S_PING, std::bind(&GameLogic::handle_ping, this, _1, _2));
-    d.on(C2S_FISH_CAST, std::bind(&GameLogic::handle_fish_cast, this, _1, _2));
-    d.on(C2S_FISH_SETTLE,
-         std::bind(&GameLogic::handle_fish_settle, this, _1, _2));
-    d.on(C2S_BAG_QUERY, std::bind(&GameLogic::handle_bag_query, this, _1, _2));
-    d.on(C2S_FISH_SELL, std::bind(&GameLogic::handle_fish_sell, this, _1, _2));
     d.on(C2S_VERSION_QUERY,
          std::bind(&GameLogic::handle_version_query, this, _1, _2));
     d.on(C2S_CHAR_QUERY,
@@ -149,6 +116,7 @@ void GameLogic::register_handlers(Dispatcher& d) {
          std::bind(&GameLogic::handle_character_create, this, _1, _2));
     d.on(C2S_RENAME,
          std::bind(&GameLogic::handle_rename, this, _1, _2));
+    d.on(C2S_SALON, std::bind(&GameLogic::handle_salon, this, _1, _2));
     d.on(C2S_SAVE_CHAR,
          std::bind(&GameLogic::handle_save_char, this, _1, _2));
 }
@@ -166,17 +134,7 @@ bool GameLogic::split_credentials(const std::string& body, std::string& user,
 
 void GameLogic::complete_login(Session& session, const std::string& name,
                                std::uint32_t uid) {
-    // 有角色的账号用角色名作为游戏内显示名；没有角色时先用账号名占位，
-    // 客户端创角成功后会再通过 C2S_CHAR_CREATE 把 session name 换掉。
-    std::string display_name = name;
-    if (uid != 0) {
-        Profile prof;
-        if (profiles_.get(uid, prof) && prof.character.created &&
-            !prof.character.name.empty()) {
-            display_name = prof.character.name;
-        }
-    }
-
+    const std::string& display_name = name;
     network_.disconnect(session.id());
     session.set_name(display_name);
     session.set_account_uid(uid);
@@ -222,12 +180,9 @@ void GameLogic::handle_register(Session& session, const std::string& body) {
                          account_result_message(r));
         return;
     }
-    Profile prof;
-    const bool has_character = profiles_.get(uid, prof) && prof.character.created;
-    // 第 4 段固定为 GM 标记（注册账号一律 0），第 5 段告诉客户端有没有角色。
+    // 新账号在数据库里尚无角色。
     server_.send_to(session.id(), S2C_REGISTER_RESP,
-                    "OK|" + std::to_string(uid) + "|" + user + "|0|" +
-                        (has_character ? "1" : "0"));
+                    "OK|" + std::to_string(uid) + "|" + user + "|0|0");
     // 注册成功后直接视为登录，省去再发一次登录包
     complete_login(session, user, uid);
     log("logic", "registered: " + user);
@@ -254,9 +209,86 @@ void GameLogic::handle_account_login(Session& session,
     const bool has_character = profiles_.get(uid, prof) && prof.character.created;
     // 第 4 段是 GM 标记，第 5 段是“是否已有角色”。客户端据此决定先创角还是进游戏。
     server_.send_to(session.id(), S2C_ACCOUNT_LOGIN_RESP,
-                    "OK|" + std::to_string(uid) + "|" + user + "|0|" +
+                    "OK|" + std::to_string(uid) + "|" + user +
+                        (gm_uids_.count(uid) ? "|1|" : "|0|") +
                         (has_character ? "1" : "0"));
-    complete_login(session, user, uid);
+    complete_login(session, has_character ? prof.character.name : user, uid);
+}
+
+void GameLogic::handle_gm_chat(Session& session, const std::string& body) {
+    auto authorized = [this](const Session& s) {
+        return s.logged_in() && gm_uids_.count(s.account_uid()) != 0;
+    };
+    if (!authorized(session) || body.empty() || body.size() > 512) return;
+    server_.send_matching(S2C_GM_CHAT, session.name() + "|" + body, authorized);
+}
+
+void GameLogic::handle_gm(Session& session, const std::string& body) {
+    const auto uid = session.account_uid();
+    const std::string id = std::to_string(uid);
+    auto reject = [&](const std::string& reason) {
+        server_.send_to(session.id(), S2C_GM_RESULT, "ERR|" + id + "|" + reason);
+        log("gm", "uid=" + id + " denied=" + reason);
+    };
+    if (!session.logged_in() || !uid) return reject("need_account");
+    // Read back only this account's previous grants, including after role revocation.
+    const bool sync = body == "sync";
+    if (!sync && !gm_uids_.count(uid)) return reject("forbidden");
+    if (body.size() > 16) return reject("bad_action");
+    Profile p;
+    if (!profiles_.get(uid, p, sync || body == "equip") || !p.character.created) return reject("no_character");
+    auto& c = p.character;
+    std::ostringstream result;
+    result << "OK|" << uid << '|';
+    bool dirty = true;
+    if (sync || body == "equip") {
+        const auto before = p.granted_equipment;
+        if (!sync) {
+            std::set<std::string> owned;
+            for (const auto& item : split_character_fields(before, ','))
+                if (!item.empty()) owned.insert(item);
+            for (int item : gm_equipment) owned.insert(std::to_string(item));
+            p.granted_equipment.clear();
+            for (const auto& item : owned) {
+                if (!p.granted_equipment.empty()) p.granted_equipment += ',';
+                p.granted_equipment += item;
+            }
+        }
+        dirty = before != p.granted_equipment;
+        result << body << '|' << p.granted_equipment;
+    } else if (body.compare(0, 4, "job|") == 0) {
+        std::uint64_t job = 0;
+        if (body.size() > 8 || !parse_u64_text(body.substr(4), job) ||
+            !std::binary_search(std::begin(gm_jobs), std::end(gm_jobs), static_cast<int>(job)) ||
+            !valid_saved_job(job)) return reject("bad_job");
+        c.job = static_cast<int>(job);
+        result << "job|" << c.job;
+    } else if (body == "max") {
+        const int family = c.job % 1000 / 100;
+        // Inclusive growth ranges mirror PlayerStats.LevelUp for normal play.
+        static const int growth[][4] = {
+            {12,16,10,12}, {24,28,4,6}, {10,14,22,24},
+            {20,24,14,16}, {20,24,14,16}, {22,28,18,23}
+        };
+        const auto& g = growth[family <= 5 ? family : 0];
+        auto& primary = family == 2 ? c.int_ : family == 3 ? c.dex : family == 4 ? c.luk : c.str;
+        while (c.level < 200) {
+            ++c.level;
+            c.max_hp = std::min(1000000, c.max_hp + std::uniform_int_distribution<int>(g[0], g[1])(rng_));
+            c.max_mp = std::min(1000000, c.max_mp + std::uniform_int_distribution<int>(g[2], g[3])(rng_) + c.int_ / 10);
+            primary = std::min(9999, primary + 5);
+        }
+        c.hp = c.max_hp;
+        c.mp = c.max_mp;
+        c.exp = 0;
+        result << "max|" << c.level << '|' << c.exp << '|' << c.hp << '|' << c.max_hp
+               << '|' << c.mp << '|' << c.max_mp << '|' << c.str << '|' << c.dex
+               << '|' << c.int_ << '|' << c.luk << '|' << c.ap << '|' << c.job;
+    } else return reject("bad_action");
+    if (dirty && body == "equip") profiles_.grant_equipment(p);
+    else if (dirty && !profiles_.save(p)) return reject("storage_error");
+    if (!sync) log("gm", "uid=" + id + " action=" + body);
+    server_.send_to(session.id(), S2C_GM_RESULT, result.str());
 }
 
 void GameLogic::handle_chat(Session& session, const std::string& body) {
@@ -400,6 +432,39 @@ void GameLogic::handle_character_create(Session& session,
                      " (uid=" + std::to_string(uid) + ")");
 }
 
+// 发型编号末位是颜色。剪发和染色各自只能改变其中一项。
+void GameLogic::handle_salon(Session& session, const std::string& body) {
+    const auto uid = session.account_uid();
+    auto reply = [&](const char* status, const std::string& value) {
+        server_.send_to(session.id(), S2C_SALON_RESULT,
+                        std::string(status) + "|" + std::to_string(uid) + "|" + value);
+    };
+    std::uint64_t hair = 0;
+    if (!session.logged_in() || !uid || body.size() != 5 ||
+        !parse_u64_text(body, hair) || hair % 10 > 7)
+        return reply("ERR", "invalid");
+    // 留出地图位置同步的移动余量，按 NPC 的实际站位核对服务。
+    const bool cut = network_.near_point(session.id(), 100000104, 7, 182, 85);
+    const bool dye = network_.near_point(session.id(), 100000104, -212, -27, 85);
+    if (!cut && !dye) return reply("ERR", "location");
+    Profile profile;
+    if (!profiles_.get(uid, profile) || !profile.character.created)
+        return reply("ERR", "character");
+    auto& c = profile.character;
+    // 与 MapHairSalon 的男女发型表一致，每款均有 8 个颜色。
+    static constexpr int styles[2][12] = {
+        {3000, 3002, 3003, 3004, 3005, 3006, 3011, 3012, 3013, 3016, 3019, 3020},
+        {3100, 3101, 3102, 3103, 3104, 3105, 3106, 3107, 3109, 3113, 3115, 3118}
+    };
+    const auto& allowed = styles[c.female ? 1 : 0];
+    if (std::find(std::begin(allowed), std::end(allowed), static_cast<int>(hair / 10)) == std::end(allowed) ||
+        (cut && hair % 10 != c.hair_id % 10) || (dye && hair / 10 != c.hair_id / 10))
+        return reply("ERR", "invalid");
+    c.hair_id = static_cast<std::uint32_t>(hair);
+    if (!profiles_.save(profile)) return reply("ERR", "storage");
+    reply("OK", body);
+}
+
 void GameLogic::handle_save_char(Session& session, const std::string& body) {
     if (!session.logged_in()) {
         server_.send_to(session.id(), S2C_SAVE_CHAR_RESP, "ERR|not_logged_in");
@@ -476,6 +541,12 @@ void GameLogic::handle_save_char(Session& session, const std::string& body) {
     const bool beginner = old_job == 0 || old_job == 1000 || old_job == 2000 || old_job == 2001;
     if (job != old_job && !(beginner && level >= 10 && is_first_job(job))) {
         server_.send_to(session.id(), S2C_SAVE_CHAR_RESP, "ERR|job_mismatch");
+        return;
+    }
+
+    // A normal save cannot skip straight to the cap via the old local GM button.
+    if (level == 200 && prof.character.level < 199) {
+        server_.send_to(session.id(), S2C_SAVE_CHAR_RESP, "ERR|level_jump");
         return;
     }
 
@@ -557,7 +628,7 @@ void GameLogic::handle_rename(Session& session, const std::string& body) {
     log("logic", "renamed: uid=" + std::to_string(uid) + " -> " + name);
 }
 
-// ---------------------------------------------------------------- 钓鱼与背包
+// Character request parsing
 
 namespace {
 
@@ -585,35 +656,6 @@ bool parse_u32(const std::string& s, std::uint32_t& out) {
     }
     out = v;
     return true;
-}
-
-std::uint8_t fish_stars_of(std::uint32_t id) {
-    for (int i = 0; i < kFishCatalogSize; ++i) {
-        if (kFishCatalog[i].id == id) return kFishCatalog[i].stars;
-    }
-    return 1;
-}
-
-// 单条的体长（0.1cm）。同种鱼每次钓到的个体都不一样；12% 概率出「大物」，
-// 比该星级常规上限再大 15%~35%，这样背包里同种鱼的长度才有比较的乐趣。
-std::uint16_t roll_len_cm10(std::mt19937& rng, std::uint8_t stars) {
-    int lo = 0, hi = 0;
-    fish_len_bounds(stars, lo, hi);
-    std::uniform_int_distribution<int> body(lo, hi);
-    int cm = body(rng);
-
-    std::uniform_int_distribution<int> luck(0, 99);
-    if (luck(rng) < 12) {
-        std::uniform_int_distribution<int> up(115, 135);
-        cm = cm * up(rng) / 100;
-    }
-
-    std::uniform_int_distribution<int> frac(0, 9);
-    return static_cast<std::uint16_t>(cm * 10 + frac(rng));
-}
-
-std::int64_t now_seconds() {
-    return static_cast<std::int64_t>(std::time(nullptr));
 }
 
 // 创角包 body：21 段竖线分隔，顺序与 encode_character 一致。
@@ -683,300 +725,9 @@ bool parse_character_body(const std::string& body, CharacterInfo& out) {
 
 }  // namespace
 
-std::uint8_t GameLogic::roll_stars(int wait_seconds) {
-    // 等待越久，池子里高星占比越高。5 星最早要等满 210 秒才会出现。
-    struct Row {
-        std::uint8_t stars;
-        int weight;
-    };
-    std::vector<Row> table;
-    if (wait_seconds < 90) {
-        table = {{1, 70}, {2, 30}};
-    } else if (wait_seconds < 150) {
-        table = {{1, 45}, {2, 35}, {3, 20}};
-    } else if (wait_seconds < 210) {
-        table = {{2, 40}, {3, 35}, {4, 25}};
-    } else if (wait_seconds < 270) {
-        table = {{3, 40}, {4, 35}, {5, 25}};
-    } else {
-        table = {{4, 45}, {5, 55}};
-    }
-
-    int total = 0;
-    for (const Row& r : table) total += r.weight;
-    std::uniform_int_distribution<int> dist(1, total);
-    int v = dist(rng_);
-    for (const Row& r : table) {
-        v -= r.weight;
-        if (v <= 0) return r.stars;
-    }
-    return table.back().stars;
-}
-
-std::uint32_t GameLogic::pick_fish_of_stars(std::uint8_t stars) {
-    std::vector<std::uint32_t> pool;
-    for (int i = 0; i < kFishCatalogSize; ++i) {
-        if (kFishCatalog[i].stars == stars) pool.push_back(kFishCatalog[i].id);
-    }
-    if (pool.empty()) return kFishCatalog[0].id;
-    std::uniform_int_distribution<std::size_t> dist(0, pool.size() - 1);
-    return pool[dist(rng_)];
-}
-
-void GameLogic::handle_fish_cast(Session& session, const std::string& /*body*/) {
-    if (!session.logged_in()) {
-        server_.send_to(session.id(), S2C_FISH_CAST_RESP, "ERR|not_logged_in");
-        return;
-    }
-    const std::uint32_t uid = session.account_uid();
-    if (uid == 0) {
-        // 游客没有账号档案，钓到的鱼无处可存
-        server_.send_to(session.id(), S2C_FISH_CAST_RESP, "ERR|need_account");
-        return;
-    }
-
-    Profile prof;
-    profiles_.get(uid, prof);
-    const std::int64_t now = now_seconds();
-
-    // 上一竿还没结算：复用，不重新随机。否则玩家反复抛竿就能刷到想要的鱼。
-    const auto it = casts_.find(uid);
-    if (it != casts_.end()) {
-        std::int64_t remain = it->second.wait_seconds - (now - it->second.cast_at);
-        if (remain < 0) remain = 0;
-        std::ostringstream oss;
-        oss << "OK|" << remain << '|' << prof.coins << "|1";
-        server_.send_to(session.id(), S2C_FISH_CAST_RESP, oss.str());
-        return;
-    }
-
-    std::uniform_int_distribution<int> wait_dist(wait_min_, wait_max_);
-    const int wait = wait_dist(rng_);
-    const std::uint8_t stars = roll_stars(wait);
-
-    CastState st;
-    st.cast_at = now;
-    st.wait_seconds = wait;
-    st.stars = stars;
-    st.fish_id = pick_fish_of_stars(stars);
-    st.len_cm10 = roll_len_cm10(rng_, stars);
-    casts_[uid] = st;
-
-    std::ostringstream oss;
-    oss << "OK|" << wait << '|' << prof.coins << "|0";
-    server_.send_to(session.id(), S2C_FISH_CAST_RESP, oss.str());
-    log("fish", session.name() + " cast, wait=" + std::to_string(wait) +
-                    "s target=" + std::to_string(st.fish_id) + " len=" +
-                    std::to_string(st.len_cm10 / 10) + "cm");
-}
-
-void GameLogic::handle_fish_settle(Session& session,
-                                   const std::string& /*body*/) {
-    if (!session.logged_in()) {
-        server_.send_to(session.id(), S2C_FISH_RESULT, "ERR|not_logged_in");
-        return;
-    }
-    const std::uint32_t uid = session.account_uid();
-    if (uid == 0) {
-        server_.send_to(session.id(), S2C_FISH_RESULT, "ERR|need_account");
-        return;
-    }
-
-    const auto it = casts_.find(uid);
-    if (it == casts_.end()) {
-        server_.send_to(session.id(), S2C_FISH_RESULT, "ERR|no_cast");
-        return;
-    }
-
-    // 时间以服务器为准：客户端改本地时钟、提前点结算都拿不到鱼。
-    const std::int64_t elapsed = now_seconds() - it->second.cast_at;
-    if (elapsed < it->second.wait_seconds) {
-        const std::int64_t remain = it->second.wait_seconds - elapsed;
-        server_.send_to(session.id(), S2C_FISH_RESULT,
-                        "ERR|too_soon|" + std::to_string(remain));
-        return;
-    }
-
-    const CastState st = it->second;
-
-    Profile prof;
-    profiles_.get(uid, prof);
-
-    // 背包：这一竿就是一条新实例，长度/时间都独立于同种的其它条
-    FishInstance fish;
-    fish.inst = prof.alloc_inst();
-    fish.fish_id = st.fish_id;
-    fish.len_cm10 = st.len_cm10;
-    fish.caught_ts = now_seconds();
-    prof.bag.push_back(fish);
-
-    // 图鉴：只累计历史，卖鱼永远不动这里
-    FishEntry& entry = prof.dex[st.fish_id];
-    const bool is_new = entry.count == 0;
-    const bool is_record = st.len_cm10 > entry.max_len_cm10;
-    entry.count += 1;
-    if (entry.first_ts == 0) entry.first_ts = fish.caught_ts;
-    if (is_record) entry.max_len_cm10 = st.len_cm10;
-
-    if (!profiles_.save(prof)) {
-        // 落盘失败就不发鱼，保留这一竿让客户端重试，避免"钓到但没存"
-        server_.send_to(session.id(), S2C_FISH_RESULT, "ERR|save_failed");
-        return;
-    }
-    casts_.erase(it);
-
-    std::ostringstream oss;
-    oss << "OK|" << st.fish_id << '|' << static_cast<int>(st.stars) << '|'
-        << (is_new ? 1 : 0) << '|' << prof.coins << '|'
-        << prof.total_caught() << '|' << fish.inst << '|' << st.len_cm10 << '|'
-        << entry.max_len_cm10 << '|' << (is_record ? 1 : 0);
-    server_.send_to(session.id(), S2C_FISH_RESULT, oss.str());
-    log("fish", session.name() + " settled " + std::to_string(st.fish_id) +
-                    " (" + std::to_string(st.stars) + "star, " +
-                    std::to_string(st.len_cm10 / 10) + "." +
-                    std::to_string(st.len_cm10 % 10) + "cm)" +
-                    (is_new ? " NEW" : "") + (is_record ? " RECORD" : ""));
-}
-
-void GameLogic::handle_bag_query(Session& session, const std::string& /*body*/) {
-    if (!session.logged_in()) {
-        server_.send_to(session.id(), S2C_BAG_DATA, "ERR|not_logged_in");
-        return;
-    }
-    const std::uint32_t uid = session.account_uid();
-    if (uid == 0) {
-        server_.send_to(session.id(), S2C_BAG_DATA, "ERR|need_account");
-        return;
-    }
-
-    Profile prof;
-    profiles_.get(uid, prof);
-
-    std::ostringstream oss;
-    oss << "OK|" << prof.coins << '|';
-    bool first = true;
-    for (const auto& kv : prof.dex) {
-        if (!first) oss << ';';
-        first = false;
-        oss << kv.first << ':' << kv.second.count << ':' << kv.second.first_ts
-            << ':' << kv.second.max_len_cm10;
-    }
-    oss << '|';
-    first = true;
-    for (const auto& f : prof.bag) {
-        if (!first) oss << ';';
-        first = false;
-        oss << f.inst << ':' << f.fish_id << ':' << f.len_cm10 << ':'
-            << f.caught_ts;
-    }
-    server_.send_to(session.id(), S2C_BAG_DATA, oss.str());
-}
-
-void GameLogic::handle_fish_sell(Session& session, const std::string& body) {
-    if (!session.logged_in()) {
-        server_.send_to(session.id(), S2C_FISH_SELL_RESP, "ERR|not_logged_in");
-        return;
-    }
-    const std::uint32_t uid = session.account_uid();
-    if (uid == 0) {
-        server_.send_to(session.id(), S2C_FISH_SELL_RESP, "ERR|need_account");
-        return;
-    }
-
-    Profile prof;
-    profiles_.get(uid, prof);
-
-    std::int64_t gained = 0;
-    std::uint32_t sold = 0;
-
-    if (body == "all") {
-        // 卖掉整个背包。图鉴是历史记录，这里一条都不动。
-        for (const auto& f : prof.bag) {
-            gained += fish_price(fish_stars_of(f.fish_id));
-            ++sold;
-        }
-        prof.bag.clear();
-    } else {
-        const auto parts = split_char(body, '|');
-        if (parts.size() < 2) {
-            server_.send_to(session.id(), S2C_FISH_SELL_RESP, "ERR|bad_request");
-            return;
-        }
-
-        if (parts[0] == "inst") {
-            // 卖指定的一条实例（背包里点哪条卖哪条）
-            std::uint32_t inst = 0;
-            if (!parse_u32(parts[1], inst) || inst == 0) {
-                server_.send_to(session.id(), S2C_FISH_SELL_RESP,
-                                "ERR|bad_request");
-                return;
-            }
-            bool found = false;
-            for (auto it = prof.bag.begin(); it != prof.bag.end(); ++it) {
-                if (it->inst != inst) continue;
-                gained = fish_price(fish_stars_of(it->fish_id));
-                sold = 1;
-                prof.bag.erase(it);
-                found = true;
-                break;
-            }
-            if (!found) {
-                server_.send_to(session.id(), S2C_FISH_SELL_RESP,
-                                "ERR|not_owned");
-                return;
-            }
-        } else {
-            // 老接口：按种类卖最早钓到的 count 条
-            std::uint32_t id = 0;
-            std::uint32_t count = 0;
-            if (!parse_u32(parts[0], id) || !parse_u32(parts[1], count) ||
-                count == 0) {
-                server_.send_to(session.id(), S2C_FISH_SELL_RESP,
-                                "ERR|bad_request");
-                return;
-            }
-            const std::int64_t price = fish_price(fish_stars_of(id));
-            for (auto it = prof.bag.begin();
-                 it != prof.bag.end() && sold < count;) {
-                if (it->fish_id == id) {
-                    gained += price;
-                    ++sold;
-                    it = prof.bag.erase(it);
-                } else {
-                    ++it;
-                }
-            }
-            if (sold == 0) {
-                server_.send_to(session.id(), S2C_FISH_SELL_RESP,
-                                "ERR|not_owned");
-                return;
-            }
-        }
-    }
-
-    if (gained <= 0 || sold == 0) {
-        server_.send_to(session.id(), S2C_FISH_SELL_RESP, "ERR|nothing_to_sell");
-        return;
-    }
-
-    prof.coins += gained;
-    if (!profiles_.save(prof)) {
-        server_.send_to(session.id(), S2C_FISH_SELL_RESP, "ERR|save_failed");
-        return;
-    }
-
-    std::ostringstream oss;
-    oss << "OK|" << gained << '|' << prof.coins << '|' << sold;
-    server_.send_to(session.id(), S2C_FISH_SELL_RESP, oss.str());
-    log("fish", session.name() + " sold " + std::to_string(sold) +
-                    " for " + std::to_string(gained));
-}
-
 void GameLogic::on_disconnect(Session& session) {
     network_.disconnect(session.id());
     if (session.logged_in()) {
-        // 断线即作废进行中的这一竿：重连后重新抛，避免残留状态占着 uid
-        if (session.account_uid() != 0) casts_.erase(session.account_uid());
         storage_.remove(session.id());
         server_.broadcast(S2C_NOTIFY, session.name() + " left");
         broadcast_player_list();

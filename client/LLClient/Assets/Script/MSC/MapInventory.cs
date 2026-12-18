@@ -76,23 +76,20 @@ internal sealed class MapInventory
         return (SlotFor(id) == SlotRing ? "戒指 #" : "道具 #") + id;
     }
 
-    public string GrantTopEquipment()
+    // 服务器回传账号已拥有的装备 ID。与已穿戴及背包缓存合并，重发不增加数量。
+    public int MergeServerEquipment(string ids)
     {
-        int added = 0, total = 0;
-        foreach (var item in ItemCatalog.TopEquipment())
+        int added = 0;
+        foreach (string token in ids.Split(','))
         {
-            total++;
-            if (stats.CountOf(item.id) > 0 || Look.GetSlot(GameMapBootstrap.SlotOf(item.slot)) == item.id) continue;
-            stats.AddItem(item.id, Name(item.id));
+            if (!int.TryParse(token, out int id) || id <= 0 || stats.CountOf(id) > 0) continue;
+            int slot = SlotFor(id);
+            if (slot < SlotCoat || Look.GetSlot(slot) == id) continue;
+            stats.AddItem(id, Name(id));
             added++;
         }
-        if (added > 0)
-        {
-            Save();
-            PlayerPrefs.Save();
-        }
-        if (total == 0) return "满级装备表加载失败";
-        return "已补齐 " + added + " 件，共 " + total + " 件满级装备。按 I 查看，等级不足可点一键满级";
+        if (added > 0) Save();
+        return added;
     }
 
     private static bool UsesBothHands(int id)

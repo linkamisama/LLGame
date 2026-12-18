@@ -2,7 +2,8 @@
 import json
 from pathlib import Path
 
-from export_map import WzJson, page_index, parse_sprite_asset
+from export_map import WzJson, page_index
+from export_all_items import wearable_frames
 
 assets = Path(__file__).resolve().parents[1]
 resources = assets / "Resources/MSC"
@@ -17,34 +18,50 @@ def read(path):
 
 def products():
     names = read(wz / "String/CN/Item.json")
-    seen = set()
+    offers = {}
     for offer in read(wz / "Etc/CN/Commodity.json").values():
         item = offer["ItemId"]
-        if not offer.get("OnSale") or item in seen:
+        if item not in offers or (offer.get("OnSale") and not offers[item].get("OnSale")):
+            offers[item] = offer
+
+    # 本地试穿目录也展示已下架及未定价的点装。普通战斗装备仍由背包管理。
+    root = resources / "Character"
+    entries = []
+    for path in sorted((root / "item").glob("*.json")):
+        item = int(path.stem)
+        if item < 20000:
             continue
-        frames = resources / f"Character/item/{item}.json"
-        if not frames.is_file():
-            continue
-        data = read(frames)
+        offer = offers.get(item, {})
+        data = read(path)
         slot = data["folder"]
         if slot not in ("Cap", "Longcoat", "Coat", "Pants", "Shoes", "Cape",
-                        "Accessory", "Glove", "Shield"):
+                        "Accessory", "Glove", "Shield", "Weapon", "Hair", "Face"):
             continue
-        actions = data["actions"]
-        if not any(actions.get(key) and actions[key][0] for key in ("stand1", "walk1")):
+        if not offer and slot not in ("Hair", "Face"):
+            props = wz / f"Character/{slot}/{item:08}.wzjson"
+            if not props.exists() or not any(k == "info/cash" and v == 1 for k, _, v in WzJson(props).nodes()):
+                continue
+        if not any(key.split("/")[-1] in ("default", "stand1", "stand2", "walk1", "walk2")
+                   and frames and frames[0] for key, frames in data["actions"].items()):
             continue
         atlas = f"Character/{slot}/{item:08}"
         if not (resources / (atlas + ".png")).is_file():
             continue
-        records = parse_sprite_asset(source / "SpriteSheet/CN" / (atlas + ".asset"))
-        icon = records.get("info/icon") or records.get("info/iconRaw")
-        if not icon or page_index(icon[0]) != 0:
+        records = wearable_frames(source / "SpriteSheet/CN" / (atlas + ".asset"))
+        icon = (records.get("info/icon") or records.get("info/iconRaw")
+                or records.get("default/hair") or records.get("default/face")
+                or records.get("stand1/0/hair"))
+        if not icon:
             continue
-        # Unity 图集左下角为原点，直接保留矩形。
         x, y, width, height = map(round, icon[1:5])
-        seen.add(item)
-        yield dict(id=item, name=names[str(item)]["name"], price=offer["Price"],
-                   slot=slot, x=x, y=y, w=width, h=height)
+        title = names.get(str(item), {}).get("name") or str(item)
+        product = dict(id=item, name=title, price=offer.get("Price") or 0,
+                       slot=slot, x=x, y=y, w=width, h=height)
+        if page_index(icon[0]):
+            product["page"] = page_index(icon[0])
+        entries.append((0 if offer.get("OnSale") else 2 if slot in ("Hair", "Face") else 1, item, product))
+    for _, _, product in sorted(entries):
+        yield product
 
 
 def preview():

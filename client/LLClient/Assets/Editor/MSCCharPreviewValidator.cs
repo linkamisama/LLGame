@@ -20,6 +20,68 @@ public static class MSCCharPreviewValidator
             Debug.LogError("[MSCCharPreview] FAIL\n" + report);
     }
 
+    [MenuItem("LLGame/Validate Character Actions")]
+    public static void ValidateActionsFromMenu()
+    {
+        bool ok = RunActionValidation(out string report);
+        if (ok)
+            Debug.Log("[MSCCharActions] PASS\n" + report);
+        else
+            Debug.LogError("[MSCCharActions] FAIL\n" + report);
+    }
+
+    /// <summary>逐个动作、逐帧 Apply 一遍，确认 actions.json 里每个动作都能出图层。</summary>
+    public static bool RunActionValidation(out string report)
+    {
+        var lines = new List<string>();
+        bool ok = true;
+
+        var look = new MapleCharacterLook();
+        look.SetDefault(false);
+
+        var stage = new GameObject("MSC_ValidateActionsStage", typeof(RectTransform));
+        var root = new GameObject("CharacterRoot", typeof(RectTransform), typeof(MapleCharacterRenderer));
+        root.transform.SetParent(stage.transform, false);
+        var renderer = root.GetComponent<MapleCharacterRenderer>();
+
+        var book = CharacterActionBook.Instance;
+        var actions = new List<string>(book.ActionNames);
+        actions.Sort(System.StringComparer.Ordinal);
+        if (actions.Count == 0)
+        {
+            ok = false;
+            lines.Add("actions.json 没有读到任何动作");
+        }
+        int checkedFrames = 0;
+        for (int a = 0; a < actions.Count; a++)
+        {
+            string action = actions[a];
+            int frames = book.FrameCount(action);
+            if (frames <= 0)
+            {
+                ok = false;
+                lines.Add(action + ": no frames");
+                continue;
+            }
+
+            for (int frame = 0; frame < frames; frame++)
+            {
+                renderer.Apply(look, action, frame);
+                checkedFrames++;
+                if (root.transform.childCount == 0)
+                {
+                    ok = false;
+                    lines.Add(action + "[" + frame + "]: no pieces");
+                }
+            }
+        }
+
+        lines.Insert(0, "actions=" + actions.Count + " framesChecked=" + checkedFrames);
+        Object.DestroyImmediate(stage);
+        report = string.Join("\n", lines);
+        return ok;
+    }
+
     public static bool RunValidation(out string report)
     {
         var lines = new List<string>();

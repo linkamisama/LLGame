@@ -87,6 +87,7 @@ public class GameMapBootstrap : MonoBehaviour
 
     public void Disconnected()
     {
+        if (salon != null) CloseTalk();
         online?.Leave(false);
         online?.Message("系统", "", "连接已断开，请重新登录");
         online = null;
@@ -113,6 +114,7 @@ public class GameMapBootstrap : MonoBehaviour
     }
 
     private MapActor talkingNpc;
+    private MapHairSalon salon;
     private string[] talkLines;
     private int talkIndex;
 
@@ -228,6 +230,7 @@ public class GameMapBootstrap : MonoBehaviour
         walker = root.AddComponent<PlayerWalker>();
         combat = root.AddComponent<PlayerCombat>();
         skills = root.AddComponent<PlayerSkills>();
+        skills.Announce = text => client?.Send(GameClient.Cmd.C2S_CHAT, text);
         stats = root.AddComponent<PlayerStats>();
         stats.Configure(initialStats);
         inventory = new MapInventory(stats, activeLook, client?.MapInventoryKey);
@@ -261,7 +264,48 @@ public class GameMapBootstrap : MonoBehaviour
         skillUI?.Toggle();
     }
 
-    private void OnGmChanged(bool jobChanged)
+    internal void GmStatus(string message) => gmUI?.ShowResult(message);
+
+    internal void ApplyServerEquipment(string ids, bool show)
+    {
+        if (inventory == null) return;
+        int added = inventory.MergeServerEquipment(ids);
+        bag?.Refresh();
+        if (!show) return;
+        bag?.ShowEquipmentTab();
+        GmStatus("服务器已确认，背包新增 " + added + " 件装备");
+    }
+
+    internal void ApplyGmResult(string[] f)
+    {
+        if (stats == null || gmUI == null) return;
+        if (f[2] == "equip" && f.Length == 4)
+        {
+            ApplyServerEquipment(f[3], true);
+            return;
+        }
+        if (f[2] == "job" && f.Length == 4 && int.TryParse(f[3], out int job))
+        {
+            stats.job = job;
+            OnProgressChanged(true);
+            GmStatus("已切换职业：" + MapSkillUI.JobName(job) + "，按 K 分配技能点");
+            return;
+        }
+        if (f[2] != "max" || f.Length != 15) { GmStatus("服务器返回格式错误"); return; }
+        var values = new int[12];
+        for (int i = 0; i < values.Length; i++)
+            if (!int.TryParse(f[i + 3], out values[i])) { GmStatus("服务器属性格式错误"); return; }
+        bool changedJob = stats.job != values[11];
+        stats.level = values[0]; stats.exp = values[1];
+        stats.hp = values[2]; stats.maxHp = values[3];
+        stats.mp = values[4]; stats.maxMp = values[5];
+        stats.str = values[6]; stats.dex = values[7]; stats.intStat = values[8];
+        stats.luk = values[9]; stats.ap = values[10]; stats.job = values[11];
+        OnProgressChanged(changedJob);
+        GmStatus("已满级 Lv." + stats.level + "，HP/MP 已回满");
+    }
+
+    private void OnProgressChanged(bool jobChanged)
     {
         if (stats == null) return;
         if (jobChanged)
@@ -328,15 +372,14 @@ public class GameMapBootstrap : MonoBehaviour
             if (stats.level < 10 || MapSkillBook.IsPlayerJob(stats.job) ||
                 System.Array.IndexOf(JobCatalog.FirstJobs, id) < 0) return;
             stats.job = id;
-            OnGmChanged(true);
+            OnProgressChanged(true);
         });
-        gmUI = new MapGmUI(hudCanvas, font, stats, OnGmChanged, () =>
+        if (client != null && client.CanUseGm)
         {
-            string result = inventory.GrantTopEquipment();
-            bag?.ShowEquipmentTab();
-            return result;
-        });
-        BuildGmButton(font);
+            gmUI = new MapGmUI(hudCanvas, font, stats, client.RequestGm);
+            BuildGmButton(font);
+        }
+        client?.Send(GameClient.Cmd.C2S_GM_ACTION, "sync");
 
         if (client != null) online = new MapOnline(client, view, walker, animator, hudCanvas, font, cam);
         if (client != null)
@@ -703,6 +746,7 @@ public class GameMapBootstrap : MonoBehaviour
         }
         if (talkingNpc != null)
         {
+            if (salon != null) { salon.Tick(); return; }
             if (Input.GetKeyDown(KeyCode.Escape)) { CloseTalk(); return; }
             if (Input.GetKeyDown(KeyCode.UpArrow) || Input.GetKeyDown(KeyCode.W) ||
                 Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.Return) ||
@@ -718,6 +762,14 @@ public class GameMapBootstrap : MonoBehaviour
             walker.ConsumeNpcRequest();
             if (TryEnterPortal()) return;
             CollectDrops();
+            return;
+        }
+        if (skills.EditingName)
+        {
+            walker.SetInputBlocked(true);
+            chatting = true;
+            walker.ConsumeNpcRequest();
+            walker.ConsumePortalRequest();
             return;
         }
         if (online != null && online.InputTick())
@@ -831,6 +883,8 @@ public class GameMapBootstrap : MonoBehaviour
         if (string.IsNullOrEmpty(catalogSlot)) return -1;
         switch (catalogSlot)
         {
+            case "Hair": return MapleCharacterRenderer.SlotHair;
+            case "Face": return MapleCharacterRenderer.SlotFace;
             case "Weapon": return MapleCharacterRenderer.SlotWeapon;
             case "Cap": return MapleCharacterRenderer.SlotCap;
             case "Coat": return MapleCharacterRenderer.SlotCoat;
@@ -893,19 +947,43 @@ public class GameMapBootstrap : MonoBehaviour
             lines = null;
         }
 
-        var list = new List<string>();
-        if (lines != null) foreach (var line in lines) list.Add(line);
-        if (list.Count == 0) list.Add("（……）");
-
         skillUI?.Close();
         talkingNpc = npc;
-        talkLines = list.ToArray();
+        walker.SetInputBlocked(true);
+        if (prompt != null) prompt.text = "";
+        if (mapId == MapHairSalon.MapId && MapHairSalon.Serves(npc.NpcId))
+        {
+            salon = new MapHairSalon(hudCanvas, talkName.font, npc.NpcId, name, activeLook,
+                RequestHair, CloseTalk);
+            return;
+        }
+        talkLines = lines != null && lines.Count > 0 ? new List<string>(lines).ToArray() : new[] { "（……）" };
         talkIndex = 0;
         talkName.text = name;
         talkBody.text = talkLines[0];
         talkPanel.SetActive(true);
-        walker.SetInputBlocked(true);
-        if (prompt != null) prompt.text = "";
+    }
+
+    private void RequestHair(int id)
+    {
+        // 独立地图预览没有账号，效果只保留在本次预览。
+        if (client == null) SalonResult(true, id.ToString());
+        else if (online == null) salon.Error("连接已断开，请重新登录。");
+        else client.Send(GameClient.Cmd.C2S_SALON, id.ToString());
+    }
+
+    internal void SalonResult(bool ok, string value)
+    {
+        if (!ok || !int.TryParse(value, out int id))
+        {
+            salon?.Error(value == "location" ? "请靠近美发师后重试。" : "换发失败，请稍后再试。");
+            return;
+        }
+        activeLook.hairId = id;
+        activeLook.wardrobe?.RevealHair();
+        animator.Configure(activeLook);
+        if (salon != null) CloseTalk();
+        view.ShowText(PlayerWorld() + Vector3.up * 0.85f, "新造型完成！", Color.yellow);
     }
 
     private void AdvanceTalk()
@@ -917,6 +995,8 @@ public class GameMapBootstrap : MonoBehaviour
 
     private void CloseTalk()
     {
+        salon?.Dispose();
+        salon = null;
         talkingNpc = null;
         talkLines = null;
         talkIndex = 0;
@@ -928,7 +1008,7 @@ public class GameMapBootstrap : MonoBehaviour
     {
         if (hud == null || view.Map == null) return;
         var info = view.Map.Data.info;
-        string location = info != null ? info.mapMark : "";
+        string location = mapId == MapHairSalon.MapId ? "射手村美发店" : info?.mapMark ?? "";
         hud.text = location + "  " + mapId + "   金币 " + stats.mesos + "   道具 " + stats.ItemTotal;
         if (stats.BuffActive) hud.text += "   加速 " + stats.BuffRemaining.ToString("0") + "s";
         if (!string.IsNullOrEmpty(stats.LastLevelUpMessage)) hud.text += "\n" + stats.LastLevelUpMessage;
@@ -971,6 +1051,8 @@ public class GameMapBootstrap : MonoBehaviour
 
     private static string PortalLabel(MapPortalInfo portal)
     {
+        if (portal.tm == MapHairSalon.MapId) return "射手村美发店";
+        if (portal.tm == 100000100 && portal.tn == "in05") return "射手村集市";
         if (!string.IsNullOrEmpty(portal.tn)) return portal.tn;
         return "地图 " + portal.tm;
     }

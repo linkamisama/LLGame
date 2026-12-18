@@ -37,8 +37,6 @@ public partial class GameClient
     private void OpenRenamePanel()
     {
         HidePetMenu();
-        HideBestiaryPanel();
-        HideBackpackPanel();
         HideRankPanel();
         HideSettingsPanel();
         HideAboutPanel();

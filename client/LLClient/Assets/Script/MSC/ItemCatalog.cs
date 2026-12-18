@@ -129,7 +129,8 @@ public static class ItemCatalog
         if (itemId <= 0) return false;
         var book = CharacterActionBook.Instance;
         if (book.Get(itemId, "stand1", 0) == null && book.Get(itemId, "stand2", 0) == null &&
-            book.Get(itemId, "walk1", 0) == null && book.Get(itemId, "walk2", 0) == null)
+            book.Get(itemId, "walk1", 0) == null && book.Get(itemId, "walk2", 0) == null &&
+            book.Get(itemId, "default", 0) == null)
         {
             // 拳套和指套有仅在攻击时显示的款式。
             int type = itemId / 10000;
@@ -144,38 +145,6 @@ public static class ItemCatalog
             if (Resources.Load<Texture2D>(path) == null) return false;
         }
         return true;
-    }
-
-    // 武器和饰品按子类型分组，保留所有职业及并列最高等级的款式。
-    private static (int type, int job, int gender) Group(ItemInfo info)
-    {
-        int type = info.id / 10000;
-        int gender = type == 104 || type == 106 ? info.id / 1000 % 10 : 0;
-        return (type, info.reqJob, gender);
-    }
-
-    internal static IEnumerable<ItemInfo> TopEquipment()
-    {
-        EnsureLoaded();
-        var levels = new Dictionary<(int, int, int), int>();
-        foreach (var item in items.Values)
-        {
-            if (!IsEquipSlot(item.slot) || item.reqLevel <= 0) continue;
-            var key = Group(item);
-            if (!levels.TryGetValue(key, out int level) || item.reqLevel > level)
-                levels[key] = item.reqLevel;
-        }
-        foreach (var item in items.Values)
-            if (IsEquipSlot(item.slot) && levels.TryGetValue(Group(item), out int level) && item.reqLevel == level)
-                yield return item;
-    }
-
-    private static bool IsEquipSlot(string slot)
-    {
-        if (string.IsNullOrEmpty(slot)) return false;
-        return slot == "Weapon" || slot == "Cap" || slot == "Coat" || slot == "Longcoat" ||
-               slot == "Pants" || slot == "Shoes" || slot == "Glove" || slot == "Shield" ||
-               slot == "Cape" || slot == "Ring" || slot == "Accessory";
     }
 
     private static void LoadDropTable()

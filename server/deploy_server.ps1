@@ -7,7 +7,7 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File server\deploy_server.ps1 -ServerHost 1.2.3.4 -RemoteUser root
 #
 # 说明：
-#   - 只上传 CMakeLists.txt / include / src，不会删除远程 accounts.txt、profiles.txt、update.txt。
+#   - 常规部署上传源码，数据库首次迁移使用 -DatabaseStep Install / Check / Cutover，迁移后使用 Verify。
 #   - 远程编译成功后才会重启 llgame 服务；编译失败时服务继续跑旧二进制。
 #   - 首次部署可加 -Bootstrap，会走 deploy.sh 安装依赖并注册 systemd。
 
@@ -23,6 +23,8 @@ param(
     [switch]$SkipLocalBuild,
     [switch]$SkipRestart,
     [switch]$Bootstrap,
+    [ValidateSet("Install","Check","Cutover","Verify")]
+    [string]$DatabaseStep,
     [string]$RegisterClientVersion,
     [string]$ReleaseNotes = "",
     [switch]$ForceClientUpdate
@@ -107,6 +109,32 @@ Write-Host "  远程: $RemoteDir" -ForegroundColor DarkGray
 Write-Host "  服务: $ServiceName (端口 $GamePort)" -ForegroundColor DarkGray
 
 # 只登记已发布的 Windows 客户端，不重启服务。默认部署流程保持原配置。
+if ($DatabaseStep) {
+    if ($ServerHost -ne '106.52.75.214' -or $RemoteDir -ne '/opt/LLGame' -or $ServiceName -ne 'llgame' -or $GamePort -ne 9000 -or $Bootstrap -or $RegisterClientVersion) {
+        throw "Database steps require the configured LLGame target"
+    }
+    $OutputEncoding = [Text.UTF8Encoding]::new($false)
+    if ($DatabaseStep -eq 'Install') {
+        $script = Get-Content -LiteralPath (Join-Path $serverDir 'database/install.sh') -Raw -Encoding UTF8
+        $script | & $sshExe @sshArgs $sshTarget "tr -d '\r' | sudo -n bash -se"
+        if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL setup failed' }
+        return
+    }
+    $stage = "/tmp/llgame-deploy-" + [Guid]::NewGuid().ToString("N")
+    Invoke-Native $sshExe ($sshArgs + @($sshTarget, "mkdir -m 700 $stage && mkdir $stage/database $stage/src $stage/include")) 'Prepare private stage'
+    $dbFiles = @('database.sh','schema.sql','migrate.py') | ForEach-Object { Join-Path $serverDir "database/$_" }
+    Invoke-Native $scpExe ($scpArgs + $dbFiles + @("${sshTarget}:$stage/database/")) 'Upload DB tooling'
+    if ($DatabaseStep -ne 'Verify') {
+        $dbHeaders = @(Get-ChildItem $includeDir -Filter '*.h' -File | Where-Object Name -ne 'fish_catalog.h' | ForEach-Object { $_.FullName })
+        $dbSources = @(Get-ChildItem $srcDir -Filter '*.cpp' -File | ForEach-Object { $_.FullName })
+        Invoke-Native $scpExe ($scpArgs + @($cmakeFile, "${sshTarget}:$stage/")) 'Upload CMake'
+        Invoke-Native $scpExe ($scpArgs + $dbHeaders + @("${sshTarget}:$stage/include/")) 'Upload headers'
+        Invoke-Native $scpExe ($scpArgs + $dbSources + @("${sshTarget}:$stage/src/")) 'Upload sources'
+    }
+    Invoke-Native $sshExe ($sshArgs + @($sshTarget, "sed -i 's/\r$//' $stage/database/database.sh && bash $stage/database/database.sh $DatabaseStep")) "Database $DatabaseStep"
+    return
+}
+
 if ($RegisterClientVersion) {
     if ($RegisterClientVersion -notmatch '^\d+\.\d+\.\d+$' -or $RemoteDir -ne '/opt/LLGame') {
         throw 'Invalid version or release directory'
@@ -123,19 +151,20 @@ if ($RegisterClientVersion) {
     if ($asset[0].digest -ne "sha256:$hash") { throw 'Release hash mismatch' }
     $flag = [int]$ForceClientUpdate.IsPresent
     $record = "$RegisterClientVersion|$url|$ReleaseNotes|$flag"
-    $id = [Guid]::NewGuid().ToString('N')
-    $cmd = "set -e; cd /opt/LLGame; sudo -n tee update.txt.$id >/dev/null; " +
-        "test -s update.txt.$id; sudo -n chmod 644 update.txt.$id; " +
-        "if test -f update.txt; then sudo -n cp -p update.txt update.txt.prev.$id; fi; " +
-        "sudo -n mv -f update.txt.$id update.txt; cat update.txt"
-    $OutputEncoding = [Text.UTF8Encoding]::new($false)
-    $saved = $record | & $sshExe @sshArgs $sshTarget $cmd
-    if ($LASTEXITCODE -ne 0 -or $saved -cne $record) { throw 'Version registration failed or could not be confirmed' }
-    Write-Ok "Registered $tag, sha256 $hash, backup update.txt.prev.$id"
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($record))
+    $sql = "WITH input AS (SELECT string_to_array(convert_from(decode('$encoded','base64'),'UTF8'),'|') AS f) " +
+        "INSERT INTO client_releases(version,url,notes,forced) SELECT f[1],f[2],f[3],f[4]::boolean FROM input RETURNING version;"
+    $saved = $sql | & $sshExe @sshArgs $sshTarget "sudo -n -u postgres psql -X -qAt -v ON_ERROR_STOP=1 -d llgame"
+    if ($LASTEXITCODE -ne 0 -or $saved -cne $RegisterClientVersion) { throw 'Database version registration failed' }
+    Write-Ok "Registered $tag in PostgreSQL, sha256 $hash"
     return
 }
 
 # 1. 本地编译检查：先在本机把 C++ 编一遍，避免把语法错误传上去。
+if (-not $SkipLocalBuild -and -not $env:PostgreSQL_ROOT -and -not (Get-Command pg_config.exe -ErrorAction SilentlyContinue)) {
+    Write-Host "[INFO] No Windows libpq SDK configured; building on target before restart."
+    $SkipLocalBuild = $true
+}
 if (-not $SkipLocalBuild) {
     $buildBat = Join-Path $repoRoot "build.bat"
     if (Test-Path $buildBat) {
@@ -157,7 +186,7 @@ Invoke-Native $sshExe ($sshArgs + @($sshTarget, "mkdir -m 700 $remoteTmp && mkdi
 
 Invoke-Native $scpExe ($scpArgs + @($cmakeFile, "${sshTarget}:$remoteTmp/CMakeLists.txt")) "上传 CMakeLists.txt"
 
-$headers = @(Get-ChildItem -Path $includeDir -Filter "*.h" -File | ForEach-Object { $_.FullName })
+$headers = @(Get-ChildItem -Path $includeDir -Filter "*.h" -File | Where-Object Name -ne "fish_catalog.h" | ForEach-Object { $_.FullName })
 if ($headers.Count -eq 0) { throw "server\include 下没有 .h 文件" }
 Invoke-Native $scpExe ($scpArgs + $headers + @("${sshTarget}:$remoteTmp/include/")) "上传 include/*.h"
 
@@ -167,12 +196,16 @@ Invoke-Native $scpExe ($scpArgs + $sources + @("${sshTarget}:$remoteTmp/src/")) 
 
 # 4. 首次部署：上传 deploy.sh，交给它装依赖 + 注册 systemd。
 if ($Bootstrap) {
+    Invoke-Native $sshExe ($sshArgs + @($sshTarget, "mkdir $remoteTmp/database")) 'Prepare bootstrap schema'
+    $bootDb = @('install.sh','schema.sql') | ForEach-Object { Join-Path $serverDir "database/$_" }
+    Invoke-Native $scpExe ($scpArgs + $bootDb + @("${sshTarget}:$remoteTmp/database/")) 'Upload bootstrap schema'
     $deploySh = Join-Path $serverDir "deploy.sh"
     if (-not (Test-Path $deploySh)) { throw "找不到 server\deploy.sh" }
     Invoke-Native $scpExe ($scpArgs + @($deploySh, "${sshTarget}:$remoteTmp/deploy.sh")) "上传 deploy.sh"
 
     $bootstrapCmd = @(
         "set -e",
+        "sed -i 's/\r$//' $remoteTmp/deploy.sh $remoteTmp/database/install.sh",
         "chmod +x $remoteTmp/deploy.sh",
         "sudo -n bash $remoteTmp/deploy.sh $GamePort"
     ) -join "`n"
@@ -191,14 +224,17 @@ $remoteLines = @(
     "sudo -n cp -f $remoteTmp/src/*.cpp $RemoteDir/src/",
     "cd $RemoteDir",
     "if [ -f build/game_server ]; then sudo -n cp -f build/game_server build/game_server.prev; fi",
+    "sudo -n -u llgame psql -X -v ON_ERROR_STOP=1 -d llgame -c 'SELECT version FROM schema_migrations' >/dev/null",
     "sudo -n cmake -S . -B build -DCMAKE_BUILD_TYPE=Release",
     'sudo -n cmake --build build -j$(nproc)'
 )
 
 if (-not $SkipRestart) {
     $remoteLines += @(
+        "sudo -n -u llgame ./build/game_server --check-db",
         "sudo -n systemctl restart $ServiceName",
         "sleep 1",
+        "sudo -n systemctl is-active --quiet $ServiceName",
         "sudo -n systemctl --no-pager --full status $ServiceName | head -n 20 || true",
         "sudo -n journalctl -u $ServiceName -n 20 --no-pager || true"
     )
@@ -211,4 +247,4 @@ Write-Host ""
 Write-Ok "部署完成"
 Write-Host "  客户端连接: $ServerHost`:$GamePort" -ForegroundColor DarkGray
 Write-Host "  查看日志:   ssh $sshTarget 'sudo journalctl -u $ServiceName -f'" -ForegroundColor DarkGray
-Write-Host "  数据文件:   $RemoteDir/accounts.txt、profiles.txt 未改动" -ForegroundColor DarkGray
+Write-Host "  存储: PostgreSQL llgame" -ForegroundColor DarkGray

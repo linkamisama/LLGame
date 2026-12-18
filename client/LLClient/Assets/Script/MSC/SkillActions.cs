@@ -79,7 +79,9 @@ public static class SkillActions
     public static System.Collections.IEnumerator Perform(MapSkillBook.Entry skill, int weapon, int characterLevel,
         MapleCharacterAnimator animator, SkillEffectPlayer fx, System.Action<int, int> onStrike)
     {
-        string[] choices = ActionsForSkill(skill.id);
+        // 龙骑士枪/矛连击的 action 位于 level/<技能等级>/action，优先于公共动作和武器普攻。
+        string[] choices = !string.IsNullOrEmpty(skill.rankAction)
+            ? new[] { skill.rankAction } : ActionsForSkill(skill.id);
         if (choices == null || choices.Length == 0)
             choices = new[] { Fallback(skill, weapon) };
 
@@ -99,11 +101,16 @@ public static class SkillActions
             animator.Play(action, false);
             fx.CastLayer(skill, characterLevel, index, animator.playRate);
             int strike = book.StrikeFrame(action);
-            while (animator.playing && animator.currentAction == action && animator.Frame < strike)
-                yield return null;
-            if (animator.currentAction != action) yield break;
             int lines = hits / stages + (i < hits % stages ? 1 : 0);
-            onStrike(combo ? i : 0, lines);
+            // burster 的两帧负延时是起手，之后每一帧各刺一次。跨帧时补齐，不重复结算。
+            int strikes = skill.IsBurster ? lines : 1;
+            for (int n = 0; n < strikes; n++)
+            {
+                while (animator.playing && animator.currentAction == action && animator.Frame < strike + n)
+                    yield return null;
+                if (animator.currentAction != action) yield break;
+                onStrike(combo ? i : 0, skill.IsBurster ? 1 : lines);
+            }
             while (animator.playing && animator.currentAction == action) yield return null;
             if (animator.currentAction != action) yield break;
         }

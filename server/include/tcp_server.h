@@ -36,6 +36,12 @@ public:
     void broadcast(std::uint16_t cmd, const std::string& body,
                    std::uint32_t exclude_id = 0);
 
+    void send_matching(std::uint16_t cmd, const std::string& body,
+                       const std::function<bool(const Session&)>& matches) {
+        for (const auto& entry : sessions_)
+            if (matches(*entry.second)) send_to(entry.first, cmd, body);
+    }
+
     // 点对点发送 (用于登录响应等)
     void send_to(std::uint32_t session_id, std::uint16_t cmd,
                  const std::string& body);
